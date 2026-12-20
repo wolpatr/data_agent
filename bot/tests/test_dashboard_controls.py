@@ -281,7 +281,7 @@ def test_concurrent_intervention_appends_are_serialized(tmp_path):
 def test_intervention_reader_and_writer_tolerate_truncated_utf8(tmp_path):
     path = tmp_path / "docs" / "interventions.md"
     path.parent.mkdir(parents=True)
-    partial = "| 2026-12-20 14:00:00Z | Partial | cmd | reason é".encode("utf-8")[:-1]
+    partial = "| 2026-12-20 14:00:00Z | Partial | cmd | reason é".encode()[:-1]
     path.write_bytes(HEADER.encode("utf-8") + partial)
 
     assert read_interventions(path) == []

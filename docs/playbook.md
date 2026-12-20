@@ -6,9 +6,9 @@ All commands run from the **repo root**. Dependencies are managed by **uv** (`py
 
 ## 0. One-time setup
 
-1. `uv sync` — creates `.venv` from `uv.lock` (freqtrade + pytest + ruff).
+1. `uv sync` — creates `.venv` from `uv.lock` (freqtrade, the dashboard web stack, pytest + ruff).
 2. `uv run freqtrade install-ui` — downloads freqUI, served by the REST API.
-3. Copy `bot/config-private.example.json` → `bot/config-private.json` (gitignored) and set a long random password.
+3. Copy `bot/config-private.example.json` → `bot/config-private.json` (gitignored) and set a long random password and `jwt_secret_key` (also used as the dashboard session secret).
 4. `uv run freqtrade download-data -c bot/config.json --timeframes 1h --timerange 20250101-` — fills the feather store (public OHLCV, no keys).
 5. `uv run freqtrade recursive-analysis -c bot/config.json --timerange 20260901- -v` — confirm indicator variance ≈ 0% for the 100-candle startup window; raise `startup_candle_count` if not.
 6. Optional backtest sanity: `uv run freqtrade backtesting -c bot/config.json --timerange 20260101-`.
@@ -34,7 +34,7 @@ curl -sS -X POST "$BASE/api/v1/start" -u "freqtrade:$FREQTRADE_PASS"
 
 ## 1a. Companion dashboard (localhost 8081, Tailscale Serve for remote)
 
-A small FastAPI/Uvicorn/Jinja2 companion service under `bot/dashboard/` renders the at-a-glance overview, safe controls, decision-audit trail, experiments panel and health/log view. It runs as its **own process** and consumes the freqtrade REST API server-side from the gitignored private config, so it stays up and reports **bot unreachable** when the bot is down. It never auto-starts or re-arms the bot.
+A small FastAPI/Uvicorn/Jinja2 companion service under `bot/dashboard/` renders the at-a-glance overview, safe controls, decision-audit trail, experiments panel and health/log view. It runs as its **own process** and consumes the freqtrade REST API server-side from the gitignored private config, so it stays up and reports **bot unreachable** when the bot is down. It never auto-starts or auto-re-arms the bot.
 
 **Run locally** (from repo root; private config must hold real `api_server.username` / `password` / `jwt_secret_key` and be mode `600`, never committed):
 
@@ -61,7 +61,7 @@ Open `https://<vps-host>.<tailnet>.ts.net:8443/` from a device in the tailnet. T
 
 - [ ] `uv run pytest bot/tests -q` green; `uv run ruff check bot` clean.
 - [ ] Dashboard starts with a temp/private config and login rejects bad credentials and missing/wrong CSRF; good login renders the overview with `HttpOnly`/`SameSite=Strict` session cookie.
-- [ ] Bot down (or stopped): dashboard still loads and shows `UNREACHABLE` (plus last known snapshot after a prior successful refresh); never crashes or auto-starts the bot.
+- [ ] Bot down: dashboard still loads and shows `UNREACHABLE` (plus last known snapshot after a prior successful refresh); never crashes or auto-starts the bot. Bot stopped: shows `STOPPED` with Start/Re-arm enabled and pause/stop disabled.
 - [ ] Bot running: state pill `RUNNING`, summary strip, open/closed trades (newest-first, entry/exit tags, PnL), decision-audit rows (HOLD included), experiments empty state, logfile + API log tails with ERROR/WARNING counts.
 - [ ] Control action with confirmation + reason succeeds and appends exactly one row to `docs/interventions.md`; missing confirmation/reason or invalid state is rejected without appending; failed upstream action shows error without appending.
 - [ ] `ss -ltnp` confirms `127.0.0.1:8080` and `127.0.0.1:8081` only; `tailscale serve status` shows HTTPS 8443 → `http://127.0.0.1:8081`; tailnet URL works from another captain device; Funnel is off and the URL is not public.
