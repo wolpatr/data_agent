@@ -37,6 +37,18 @@ All links verified live during session 1 (2026-11-09) unless marked otherwise.
   LLM agent combining on-chain + off-chain data, with a reflection mechanism that reviews past decisions to refine the next ones. Use for: the Evaluate module and LLM-agent design patterns.
 - [Paper: *An Ensemble Method of Deep RL for Automated Cryptocurrency Trading* — Wang & Klabjan, arXiv 2309.00626](https://arxiv.org/abs/2309.00626)
   Deep RL ensemble for intraday crypto portfolios; periodic retraining for non-stationarity. Use for: later, if the RL route ever opens.
+- [Paper: *Trading cryptocurrencies using algorithmic average true range systems* — Cohen, Journal of Forecasting 42(2):212–222 (2023)](https://doi.org/10.1002/for.2906)
+  Live-verified 2026-12-20: PSO-optimized ATR and Keltner Channel systems on five cryptocurrencies; Keltner improves on standalone ATR trend forecasts, net profits, and profit factor; both perform better on long trades than short. Use for: KeltnerAtrBreakout grounding.
+- [Paper: *Technical Analysis for Cryptocurrency Trading on Mobile Phones* — Kamrat, Suesangiamsakul & Marukatat, TIMES-iCON 2018 (IEEE)](https://doi.org/10.1109/TIMES-iCON.2018.8621823)
+  Live-verified 2026-12-20: backtests original vs Extended Turtle systems on major cryptocurrencies; the Extended system averaged 114.41% net profit (52.75% profitable trades), beating the original. Use for: TurtleBreakout grounding alongside Fang et al. §5.3.
+- [Paper: *Technical trading and cryptocurrencies* — Hudson & Urquhart, Annals of Operations Research 297(1):191–220 (2021)](https://doi.org/10.1007/s10479-019-03357-1)
+  Live-verified 2026-12-20: comprehensive test of ~15,000 technical trading rules across five classes (including channel breakout) on two Bitcoin markets; channel breakout rules appear among the tested rule set. Use for: channel-breakout grounding.
+- [Paper: *Are simple technical trading rules profitable in bitcoin markets?* — Deprez & Frömmel, International Review of Economics & Finance 93:858–874 (2024)](https://doi.org/10.1016/j.iref.2024.05.003)
+  Live-verified 2026-12-20: 75,360 rules across 6 commonly used rule classes at daily and intraday frequencies, screened after transaction costs with multiple-hypothesis control; selected rules can beat buy-and-hold out-of-sample. Use for: realistic-cost framing of technical rules.
+- [Reference: *The Original Turtle Trading Rules* — Curtis Faith / OriginalTurtles.org (2003)](https://www.tradingblox.com/originalturtles/originalturtlerules.htm)
+  Live-verified 2026-12-20: complete original Turtle rule set (20/55-day Donchian breakout entries, 10/20-day channel exits, N-based sizing). Use for: TurtleBreakout Donchian entry/exit grounding.
+- [Reference: *Keltner Channels* — StockCharts ChartSchool](https://chartschool.stockcharts.com/table-of-contents/technical-indicators-and-overlays/technical-overlays/keltner-channels)
+  Live-verified 2026-12-20: modern Keltner definition — 20-period EMA middle band ± 2 × ATR(10); trend-following channel-breakout interpretation. Use for: KeltnerAtrBreakout parameters.
 - [Docs: CCXT manual](https://docs.ccxt.com/)
   Unified TypeScript/JS-first API for 100+ exchanges (markets, tickers, OHLCV, orders, balances; also CCXT Pro WebSockets). Use for: the Observe and Execute layers. `npm install ccxt`.
 - [Docs: Freqtrade](https://www.freqtrade.io/en/stable/)
