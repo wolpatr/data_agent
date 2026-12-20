@@ -43,11 +43,11 @@ All endpoints live on the REST API (bound to loopback `http://127.0.0.1:8080` on
 | Force-exit a trade | `POST /api/v1/forceexit` | exits open trade immediately |
 | List/add/delete locks | `GET/POST/DELETE /api/v1/locks` | manual entry-ban; persists in the DB |
 
-Aliases: `/stopentry` ≡ `/stopbuy` ≡ `/pause`. There is **no** `/stopexit`.
+Aliases: `/api/v1/stopentry` ≡ `/api/v1/stopbuy` ≡ `/api/v1/pause`. There is **no** `/api/v1/stopexit`.
 
 **External kill switch** = stop the process (`sudo systemctl stop data-agent`, or `Ctrl+C` in a local dev run; SIGTERM takes the same shutdown path). Open positions are never force-exited on shutdown; they survive in the DB and are picked up after the next start + re-arm.
 
-**Graceful unwind** (freqtrade docs pattern): `/pause` → let open trade close by signal/stoploss or `/forceexit` → `/stop`.
+**Graceful unwind** (freqtrade docs pattern): `/api/v1/pause` → let open trade close by signal/stoploss or `/api/v1/forceexit` → `/api/v1/stop`.
 
 ## 3. Interventions policy
 
@@ -100,7 +100,7 @@ Record the gate verdict in `docs/interventions.md` with the numbers.
 
 1. Record the v0.1 gate verdict in `docs/reviews/` and `docs/interventions.md`.
 2. Stop the v0.1 process (`sudo systemctl stop data-agent` on the cloud host); the dry-run DB stays as the historical record.
-3. Set `ALPHAVANTAGE_API_KEY` in the environment (news features need the archive; CryptoPanic `auth_token` optional later).
+3. Set `ALPHAVANTAGE_API_KEY` in the environment (news features need the archive; CryptoPanic `auth_token` optional later). On the cloud host, uncomment the `EnvironmentFile=-/home/hermes/.config/data-agent/env` line in `deploy/data-agent.service` and store the key there (mode 600).
 4. Start v0.2: `uv run freqtrade trade --config bot/config-v02.json --config bot/config-private.json --logfile bot/bot-v02.log`, re-arm via REST as usual. On the cloud host, update `deploy/data-agent.service` to the v0.2 config/logfile, reinstall the units (§9.2) and restart the service instead of running the command locally.
 5. News self-archive grows under `bot/user_data/news/av/`; features only exist from archive start — expect the classifier to train without news signal depth for the first ~3 weeks (train_period_days 30 vs archive age); that gap is a known limitation, noted in the weekly reviews.
 6. The **same gate criteria re-apply to the v0.2 dry-run** (≥2 weeks, ≥30 trades, clean incident review) before any realism upgrade.
