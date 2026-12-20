@@ -12,6 +12,14 @@ BOT_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = BOT_DIR.parent
 CONFIG = {"strategy": "TurtleBreakout", "stake_currency": "USDT", "dry_run": True}
 
+ENTRY_CHANNEL = 24
+EXIT_CHANNEL = 12
+EMA_FAST_SPAN = 30
+EMA_SLOW_SPAN = 60
+EMA_LONG_SPAN = 100
+ATR_PERIOD = 14
+MIN_ATR_PCT = 0.003
+
 
 def build_candles(closes, highs=None, lows=None, volumes=None):
     n = len(closes)
@@ -39,10 +47,9 @@ def make_strategy():
 
 
 def breakout_frame():
-    """Gentle uptrend, consolidation, then a clean breakout above the channel."""
-    closes = []
-    for i in range(150):
-        closes.append(100 + i * 0.12 + (0.8 if i % 2 == 0 else -0.8))
+    """Flat warmup, gentle uptrend, consolidation, then a clean breakout."""
+    closes = [100.0] * 110
+    closes += [100 + i * 0.12 + (0.5 if i % 2 == 0 else -0.5) for i in range(150)]
     for i in range(30):
         closes.append(closes[-1] - 0.1 + (0.6 if i % 2 == 0 else -0.6))
     base = closes[-1]
@@ -52,12 +59,23 @@ def breakout_frame():
 
 def decline_frame():
     """Uptrend followed by a sharp decline through the exit channel."""
-    closes = [100 + i * 0.12 + (0.8 if i % 2 == 0 else -0.8) for i in range(150)]
+    closes = [100.0] * 110
+    closes += [100 + i * 0.12 + (0.5 if i % 2 == 0 else -0.5) for i in range(150)]
     for _ in range(10):
         closes.append(closes[-1] + 1.0)
     for _ in range(19):
         closes.append(closes[-1] - 3.0)
     return build_candles(closes, [c + 0.7 for c in closes], [c - 0.7 for c in closes])
+
+
+def steady_trend_frame(close_range, drift, trend_candles=80):
+    """Flat warmup then a linear uptrend with a constant candle range."""
+    closes = [100.0] * 110 + [100 + drift * i for i in range(1, trend_candles + 1)]
+    return build_candles(
+        closes,
+        [c + close_range for c in closes],
+        [c - close_range for c in closes],
+    )
 
 
 def wilder_atr_reference(frame, period):
@@ -75,6 +93,36 @@ def wilder_atr_reference(frame, period):
     for i in range(period + 1, len(frame)):
         atr.iloc[i] = (atr.iloc[i - 1] * (period - 1) + tr.iloc[i]) / period
     return atr
+
+
+def reference_indicators(frame):
+    close = frame["close"]
+    return pd.DataFrame(
+        {
+            "ema_fast": close.ewm(span=EMA_FAST_SPAN, adjust=False).mean(),
+            "ema_slow": close.ewm(span=EMA_SLOW_SPAN, adjust=False).mean(),
+            "ema_long": close.ewm(span=EMA_LONG_SPAN, adjust=False).mean(),
+            "donchian_high": frame["high"].shift(1).rolling(ENTRY_CHANNEL).max(),
+            "donchian_low_exit": frame["low"].shift(1).rolling(EXIT_CHANNEL).min(),
+            "atr_pct": wilder_atr_reference(frame, ATR_PERIOD) / close,
+        }
+    )
+
+
+def reference_entries(frame, ref, min_atr_pct=MIN_ATR_PCT):
+    return (
+        (frame["close"] > ref["donchian_high"])
+        & (ref["ema_fast"] > ref["ema_slow"])
+        & (ref["ema_slow"] > ref["ema_long"])
+        & (ref["atr_pct"] >= min_atr_pct)
+        & (frame["volume"] > 0)
+    ).fillna(False)
+
+
+def reference_exits(frame, ref):
+    return (
+        (frame["close"] < ref["donchian_low_exit"]) & (frame["volume"] > 0)
+    ).fillna(False)
 
 
 def indicator_frame():
@@ -111,95 +159,105 @@ def test_indicators_match_reference_series():
 
 
 def test_entry_signal_exactly_on_breakout_candle():
-    df = breakout_frame()
+    raw = breakout_frame()
+    ref = reference_indicators(raw)
     strategy = make_strategy()
-    df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
+    df = strategy.populate_indicators(raw.copy(), {"pair": "BTC/USDT"})
 
     result = strategy.populate_entry_trend(df.copy(), {"pair": "BTC/USDT"})
 
-    expected = (
-        (df["close"] > df["donchian_high"])
-        & (df["ema_fast"] > df["ema_slow"])
-        & (df["ema_slow"] > df["ema_long"])
-        & (df["atr_pct"] >= 0.003)
-        & (df["volume"] > 0)
-    )
-    expected_idx = list(df.index[expected])
+    expected_idx = list(raw.index[reference_entries(raw, ref)])
+    assert expected_idx == [290, 291, 292]
     signals = result["enter_long"].fillna(0)
-    assert expected_idx
     assert list(signals.index[signals == 1]) == expected_idx
-    first = expected_idx[0]
-    assert first == 180
-    assert df.loc[first, "close"] > df.loc[first, "donchian_high"]
-    assert df.loc[first, "ema_fast"] > df.loc[first, "ema_slow"] > df.loc[first, "ema_long"]
-    assert df.loc[first, "atr_pct"] >= 0.003
-    assert df.loc[first - 1, "close"] <= df.loc[first - 1, "donchian_high"]
-    assert result.loc[first, "enter_tag"] == "turtle_breakout"
+    assert set(result.loc[expected_idx, "enter_tag"]) == {"turtle_breakout"}
 
 
 def test_exit_signal_exactly_on_channel_breakdown_candle():
-    df = decline_frame()
+    raw = decline_frame()
+    ref = reference_indicators(raw)
     strategy = make_strategy()
-    df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
+    df = strategy.populate_indicators(raw.copy(), {"pair": "BTC/USDT"})
 
     result = strategy.populate_exit_trend(df.copy(), {"pair": "BTC/USDT"})
 
-    expected = (df["close"] < df["donchian_low_exit"]) & (df["volume"] > 0)
-    expected_idx = list(df.index[expected])
+    expected_idx = list(raw.index[reference_exits(raw, ref)])
+    assert expected_idx == list(range(273, 289))
     signals = result["exit_long"].fillna(0)
-    assert expected_idx
     assert list(signals.index[signals == 1]) == expected_idx
-    first = expected_idx[0]
-    assert first == 163
-    assert df.loc[first, "close"] < df.loc[first, "donchian_low_exit"]
-    assert df.loc[first - 1, "close"] >= df.loc[first - 1, "donchian_low_exit"]
-    assert result.loc[first, "exit_tag"] == "turtle_exit"
+    assert set(result.loc[expected_idx, "exit_tag"]) == {"turtle_exit"}
 
 
 def test_trend_filter_blocks_breakout_with_bearish_ema_stack():
-    closes = [120 - i * 0.15 + (0.5 if i % 2 == 0 else -0.5) for i in range(130)] + [125]
-    df = build_candles(closes, [c + 1 for c in closes], [c - 1 for c in closes])
+    closes = [120.0] * 110 + [
+        120 - i * 0.15 + (0.5 if i % 2 == 0 else -0.5) for i in range(130)
+    ] + [125]
+    raw = build_candles(closes, [c + 1 for c in closes], [c - 1 for c in closes])
+    ref = reference_indicators(raw)
+
+    level_breakout = (raw["close"] > ref["donchian_high"]).fillna(False)
+    assert list(raw.index[level_breakout]) == [240]
+    assert ref.loc[240, "atr_pct"] >= MIN_ATR_PCT
+    assert ref.loc[240, "ema_fast"] < ref.loc[240, "ema_slow"] < ref.loc[240, "ema_long"]
+
     strategy = make_strategy()
-    df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
-
-    assert df.loc[130, "close"] > df.loc[130, "donchian_high"]
-    assert df.loc[130, "atr_pct"] >= 0.003
-    assert not (df.loc[130, "ema_fast"] > df.loc[130, "ema_slow"] > df.loc[130, "ema_long"])
-
+    df = strategy.populate_indicators(raw.copy(), {"pair": "BTC/USDT"})
     result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
     assert (result["enter_long"].fillna(0) == 0).all()
 
 
 def test_volatility_floor_blocks_low_atr_breakout():
-    closes = [100 + i * 0.01 for i in range(150)]
-    df = build_candles(closes, [c + 0.001 for c in closes], [c - 0.001 for c in closes])
     strategy = make_strategy()
-    df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
 
-    breakout = (
-        (df["close"] > df["donchian_high"])
-        & (df["ema_fast"] > df["ema_slow"])
-        & (df["ema_slow"] > df["ema_long"])
+    near_below = steady_trend_frame(0.10, 0.14)
+
+    far_closes = [100.0] * 110 + [100 + i * 0.01 for i in range(150)]
+    far = build_candles(
+        far_closes,
+        [c + 0.001 for c in far_closes],
+        [c - 0.001 for c in far_closes],
     )
-    assert breakout.any()
-    assert (df.loc[breakout, "atr_pct"] < 0.003).all()
 
+    for raw in (far, near_below):
+        ref = reference_indicators(raw)
+        breakouts = reference_entries(raw, ref, min_atr_pct=0.0)
+        assert breakouts.any()
+        assert (ref.loc[breakouts, "atr_pct"] < MIN_ATR_PCT).all()
+        if raw is near_below:
+            assert ref.loc[breakouts, "atr_pct"].max() >= 0.002
+        df = strategy.populate_indicators(raw.copy(), {"pair": "BTC/USDT"})
+        result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
+        assert (result["enter_long"].fillna(0) == 0).all()
+
+
+def test_volatility_floor_passes_breakout_just_above_threshold():
+    raw = steady_trend_frame(0.13, 0.22)
+    ref = reference_indicators(raw)
+    expected_idx = list(raw.index[reference_entries(raw, ref)])
+    assert expected_idx == list(range(119, 185))
+    assert (ref.loc[expected_idx, "atr_pct"] >= MIN_ATR_PCT).all()
+    assert ref.loc[expected_idx[0], "atr_pct"] < 0.0031
+    assert ref.loc[expected_idx[0] - 1, "atr_pct"] < MIN_ATR_PCT
+
+    strategy = make_strategy()
+    df = strategy.populate_indicators(raw.copy(), {"pair": "BTC/USDT"})
     result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
-    assert (result["enter_long"].fillna(0) == 0).all()
+    signals = result["enter_long"].fillna(0)
+    assert list(signals.index[signals == 1]) == expected_idx
 
 
 def test_zero_volume_blocks_entry_and_exit():
     strategy = make_strategy()
 
-    entry_df = breakout_frame()
-    entry_df["volume"] = 0.0
-    entry_df = strategy.populate_indicators(entry_df, {"pair": "BTC/USDT"})
+    entry_raw = breakout_frame()
+    entry_raw["volume"] = 0.0
+    entry_df = strategy.populate_indicators(entry_raw, {"pair": "BTC/USDT"})
     entry = strategy.populate_entry_trend(entry_df, {"pair": "BTC/USDT"})
     assert (entry["enter_long"].fillna(0) == 0).all()
 
-    exit_df = decline_frame()
-    exit_df["volume"] = 0.0
-    exit_df = strategy.populate_indicators(exit_df, {"pair": "BTC/USDT"})
+    exit_raw = decline_frame()
+    exit_raw["volume"] = 0.0
+    exit_df = strategy.populate_indicators(exit_raw, {"pair": "BTC/USDT"})
     exit_out = strategy.populate_exit_trend(exit_df, {"pair": "BTC/USDT"})
     assert (exit_out["exit_long"].fillna(0) == 0).all()
 
