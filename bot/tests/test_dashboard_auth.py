@@ -1,7 +1,7 @@
 from dashboard_helpers import extract_csrf, login, make_app
 from fastapi.testclient import TestClient
 
-from bot.dashboard.auth import create_session, verify_session
+from bot.dashboard.auth import create_session, verify_login_csrf, verify_session
 
 
 def test_unauthenticated_requests_redirect_to_login_and_api_returns_401(tmp_path):
@@ -110,6 +110,15 @@ def test_tampered_or_expired_session_cookie_is_rejected():
     assert verify_session(token + "x", secret, now=1010) is None
     assert verify_session(token, "different-secret", now=1010) is None
     assert verify_session(None, secret, now=1010) is None
+
+
+def test_non_ascii_tokens_fail_closed_without_raising():
+    secret = "k" * 32
+    assert verify_session("é.x", secret) is None
+    assert verify_session(".é", secret) is None
+    assert verify_session("é.é", secret) is None
+    assert verify_login_csrf(".é", secret) is False
+    assert verify_login_csrf("é.é", secret) is False
 
 
 def test_logout_requires_csrf_and_clears_session(tmp_path):

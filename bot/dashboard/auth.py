@@ -42,22 +42,27 @@ def _b64decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + padding)
 
 
-def _sign(secret: str, data: str) -> str:
-    return hmac.new(secret.encode("utf-8"), data.encode("ascii"), hashlib.sha256).hexdigest()
+def _sign(secret: str, data: bytes) -> str:
+    return hmac.new(secret.encode("utf-8"), data, hashlib.sha256).hexdigest()
 
 
 def _encode_signed(secret: str, payload: dict[str, Any]) -> str:
     raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
     body = _b64encode(raw)
-    return f"{body}.{_sign(secret, body)}"
+    return f"{body}.{_sign(secret, body.encode('ascii'))}"
 
 
 def _decode_signed(secret: str, token: str | None) -> dict[str, Any] | None:
     if not token or "." not in token:
         return None
     body, signature = token.rsplit(".", 1)
-    expected = _sign(secret, body)
-    if not hmac.compare_digest(signature, expected):
+    try:
+        body_bytes = body.encode("ascii")
+        signature_bytes = signature.encode("ascii")
+    except UnicodeEncodeError:
+        return None
+    expected = _sign(secret, body_bytes)
+    if not hmac.compare_digest(signature_bytes, expected.encode("ascii")):
         return None
     try:
         payload = json.loads(_b64decode(body).decode("utf-8"))

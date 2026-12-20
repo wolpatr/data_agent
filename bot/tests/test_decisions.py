@@ -167,6 +167,19 @@ def test_correlate_decisions_links_trade_id_and_annotates_blockers():
     assert "trade_id" not in enter_record
 
 
+def test_correlate_decisions_does_not_link_hold_to_stoploss_close():
+    hold_record = record(action="HOLD", candle="2026-12-20T13:00:00Z")
+    stoploss_closed = {
+        "trade_id": 31,
+        "pair": "BTC/USDT",
+        "strategy": "EmaCrossBaseline",
+        "close_date": "2026-12-20 14:00:05",
+    }
+    linked = correlate_decisions([hold_record], closed_trades=[stoploss_closed], state="running")
+    assert linked[0]["trade_id"] is None
+    assert linked[0]["blocked_by"] is None
+
+
 def test_live_decision_context_parses_pair_history_shape():
     payload = {
         "pair": "BTC/USDT",

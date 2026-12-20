@@ -160,15 +160,16 @@ def correlate_decisions(
         candle_start = record.get("candle_start")
         candle_close = record.get("candle_close")
         matched_id = None
-        for trade in trades:
-            if pair and trade.get("pair") and trade.get("pair") != pair:
-                continue
-            if strategy and trade.get("strategy") and trade.get("strategy") != strategy:
-                continue
-            stamp = trade.get("open_date") if action == "ENTER" else trade.get("close_date")
-            if _within_window(stamp, candle_start, candle_close):
-                matched_id = _trade_id(trade)
-                break
+        if action in {"ENTER", "EXIT"}:
+            stamp_key = "open_date" if action == "ENTER" else "close_date"
+            for trade in trades:
+                if pair and trade.get("pair") and trade.get("pair") != pair:
+                    continue
+                if strategy and trade.get("strategy") and trade.get("strategy") != strategy:
+                    continue
+                if _within_window(trade.get(stamp_key), candle_start, candle_close):
+                    matched_id = _trade_id(trade)
+                    break
         record["trade_id"] = matched_id
         blocker = None
         if action == "ENTER" and matched_id is None:
