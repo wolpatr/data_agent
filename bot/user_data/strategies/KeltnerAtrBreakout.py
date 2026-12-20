@@ -7,6 +7,7 @@ above the upper band in an EMA20 > EMA50 uptrend; exit is a close crossing
 back below the middle EMA. Long-only spot, 1h closed-candle signals, same
 rails as EmaCrossBaseline.
 """
+
 import talib.abstract as ta
 from freqtrade.strategy import IStrategy
 from pandas import DataFrame

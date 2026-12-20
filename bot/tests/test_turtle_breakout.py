@@ -120,14 +120,16 @@ def reference_entries(frame, ref, min_atr_pct=MIN_ATR_PCT):
 
 
 def reference_exits(frame, ref):
-    return (
-        (frame["close"] < ref["donchian_low_exit"]) & (frame["volume"] > 0)
-    ).fillna(False)
+    return ((frame["close"] < ref["donchian_low_exit"]) & (frame["volume"] > 0)).fillna(
+        False
+    )
 
 
 def indicator_frame():
     """Flat prefix so TA-Lib SMA-seeded EMAs match pandas EWM exactly."""
-    closes = [100.0] * 110 + [100 + i * 0.12 + (0.8 if i % 2 == 0 else -0.8) for i in range(80)]
+    closes = [100.0] * 110 + [
+        100 + i * 0.12 + (0.8 if i % 2 == 0 else -0.8) for i in range(80)
+    ]
     return build_candles(closes, [c + 0.7 for c in closes], [c - 0.7 for c in closes])
 
 
@@ -146,8 +148,12 @@ def test_indicators_match_reference_series():
     expected_low = df["low"].shift(1).rolling(12).min()
     assert result["donchian_high"].iloc[:24].isna().all()
     assert result["donchian_low_exit"].iloc[:12].isna().all()
-    pd.testing.assert_series_equal(result["donchian_high"], expected_high, check_names=False)
-    pd.testing.assert_series_equal(result["donchian_low_exit"], expected_low, check_names=False)
+    pd.testing.assert_series_equal(
+        result["donchian_high"], expected_high, check_names=False
+    )
+    pd.testing.assert_series_equal(
+        result["donchian_low_exit"], expected_low, check_names=False
+    )
 
     expected_atr = wilder_atr_reference(df, 14)
     assert result["atr14"].iloc[:14].isna().all()
@@ -189,16 +195,20 @@ def test_exit_signal_exactly_on_channel_breakdown_candle():
 
 
 def test_trend_filter_blocks_breakout_with_bearish_ema_stack():
-    closes = [120.0] * 110 + [
-        120 - i * 0.15 + (0.5 if i % 2 == 0 else -0.5) for i in range(130)
-    ] + [125]
+    closes = (
+        [120.0] * 110
+        + [120 - i * 0.15 + (0.5 if i % 2 == 0 else -0.5) for i in range(130)]
+        + [125]
+    )
     raw = build_candles(closes, [c + 1 for c in closes], [c - 1 for c in closes])
     ref = reference_indicators(raw)
 
     level_breakout = (raw["close"] > ref["donchian_high"]).fillna(False)
     assert list(raw.index[level_breakout]) == [240]
     assert ref.loc[240, "atr_pct"] >= MIN_ATR_PCT
-    assert ref.loc[240, "ema_fast"] < ref.loc[240, "ema_slow"] < ref.loc[240, "ema_long"]
+    assert (
+        ref.loc[240, "ema_fast"] < ref.loc[240, "ema_slow"] < ref.loc[240, "ema_long"]
+    )
 
     strategy = make_strategy()
     df = strategy.populate_indicators(raw.copy(), {"pair": "BTC/USDT"})
@@ -269,10 +279,16 @@ def test_warmup_nan_rows_never_signal():
     entry = strategy.populate_entry_trend(df.copy(), {"pair": "BTC/USDT"})
     exit_out = strategy.populate_exit_trend(df.copy(), {"pair": "BTC/USDT"})
 
-    warm = df[["donchian_high", "ema_fast", "ema_slow", "ema_long", "atr_pct"]].isna().any(axis=1)
+    warm = (
+        df[["donchian_high", "ema_fast", "ema_slow", "ema_long", "atr_pct"]]
+        .isna()
+        .any(axis=1)
+    )
     assert (entry.loc[warm, "enter_long"].fillna(0) == 0).all()
     assert (entry["enter_long"].fillna(0).iloc[:99] == 0).all()
-    assert (exit_out.loc[df["donchian_low_exit"].isna(), "exit_long"].fillna(0) == 0).all()
+    assert (
+        exit_out.loc[df["donchian_low_exit"].isna(), "exit_long"].fillna(0) == 0
+    ).all()
     assert (exit_out["exit_long"].fillna(0).iloc[:24] == 0).all()
 
 

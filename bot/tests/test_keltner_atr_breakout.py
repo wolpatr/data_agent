@@ -105,11 +105,15 @@ def reference_indicators(frame):
 
 
 def crossed_above_reference(series_a, series_b):
-    return ((series_a > series_b) & (series_a.shift(1) <= series_b.shift(1))).fillna(False)
+    return ((series_a > series_b) & (series_a.shift(1) <= series_b.shift(1))).fillna(
+        False
+    )
 
 
 def crossed_below_reference(series_a, series_b):
-    return ((series_a < series_b) & (series_a.shift(1) >= series_b.shift(1))).fillna(False)
+    return ((series_a < series_b) & (series_a.shift(1) >= series_b.shift(1))).fillna(
+        False
+    )
 
 
 def reference_entries(frame, ref, min_atr_pct=MIN_ATR_PCT):
@@ -194,9 +198,11 @@ def test_exit_signal_exactly_on_middle_band_cross_candle():
 
 
 def test_trend_filter_blocks_upper_band_cross_without_ema20_above_ema50():
-    closes = [120.0] * 60 + [
-        120 - i * 0.2 + (0.5 if i % 2 == 0 else -0.5) for i in range(90)
-    ] + [105, 110, 115]
+    closes = (
+        [120.0] * 60
+        + [120 - i * 0.2 + (0.5 if i % 2 == 0 else -0.5) for i in range(90)]
+        + [105, 110, 115]
+    )
     raw = build_candles(closes, [c + 1 for c in closes], [c - 1 for c in closes])
     ref = reference_indicators(raw)
 
@@ -214,9 +220,11 @@ def test_trend_filter_blocks_upper_band_cross_without_ema20_above_ema50():
 def test_volatility_floor_blocks_low_atr_upper_band_cross():
     strategy = make_strategy()
 
-    far_closes = [100.0] * 60 + [
-        100 + (0.005 if i % 2 == 0 else -0.005) for i in range(80)
-    ] + [100.06]
+    far_closes = (
+        [100.0] * 60
+        + [100 + (0.005 if i % 2 == 0 else -0.005) for i in range(80)]
+        + [100.06]
+    )
     far = build_candles(
         far_closes,
         [c + 0.01 for c in far_closes],
@@ -276,7 +284,9 @@ def test_warmup_nan_rows_never_signal():
     entry = strategy.populate_entry_trend(df.copy(), {"pair": "BTC/USDT"})
     exit_out = strategy.populate_exit_trend(df.copy(), {"pair": "BTC/USDT"})
 
-    warm_entry = df[["ema20", "ema50", "atr10", "kc_upper", "atr_pct"]].isna().any(axis=1)
+    warm_entry = (
+        df[["ema20", "ema50", "atr10", "kc_upper", "atr_pct"]].isna().any(axis=1)
+    )
     assert (entry.loc[warm_entry, "enter_long"].fillna(0) == 0).all()
     assert (entry["enter_long"].fillna(0).iloc[:49] == 0).all()
     assert (exit_out.loc[df["kc_mid"].isna(), "exit_long"].fillna(0) == 0).all()
@@ -370,5 +380,6 @@ def test_freqtrade_list_strategies_reports_ok():
     )
     assert result.returncode == 0, result.stderr
     assert any(
-        "KeltnerAtrBreakout" in line and "OK" in line for line in result.stdout.splitlines()
+        "KeltnerAtrBreakout" in line and "OK" in line
+        for line in result.stdout.splitlines()
     ), result.stdout

@@ -6,6 +6,7 @@ entry/exit), and Hudson & Urquhart (2021) / Deprez & Frömmel (2024) on
 channel breakouts. Long-only spot, 1h closed-candle signals, same rails as
 EmaCrossBaseline so comparisons isolate the signal family.
 """
+
 import talib.abstract as ta
 from freqtrade.strategy import IStrategy
 from pandas import DataFrame
