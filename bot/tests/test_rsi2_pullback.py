@@ -36,6 +36,27 @@ def make_strategy():
     return Rsi2Pullback(CONFIG)
 
 
+def reference_rsi2(closes):
+    close = pd.Series(closes, dtype="float64")
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 2, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 2, adjust=False).mean()
+    return 100 - 100 / (1 + gain / loss)
+
+
+def reference_indicators(closes):
+    close = pd.Series(closes, dtype="float64")
+    sma_trend = close.rolling(200).mean()
+    sma_exit = close.rolling(5).mean()
+    rsi2 = reference_rsi2(closes)
+    expected_reversion = (sma_exit - close) / close
+    return close, sma_trend, sma_exit, rsi2, expected_reversion
+
+
+def reference_crossed_above(left, right):
+    return (left > right) & (left.shift(1) <= right.shift(1))
+
+
 def trend_base():
     closes = [100.0 + i * 0.2 for i in range(150)]
     last = closes[-1]
@@ -45,7 +66,17 @@ def trend_base():
 def signal_candles():
     base = trend_base()
     entry_close = base[-1] - 0.5
-    return base + [entry_close] + [entry_close] * 3 + [base[-1] + 0.2]
+    return (
+        base
+        + [entry_close]
+        + [entry_close] * 3
+        + [base[-1] + 0.2, base[-1] + 0.25, base[-1] + 0.3]
+    )
+
+
+def rsi_threshold_candles(spike, drop):
+    base = trend_base()
+    return base + [base[-1] + spike, base[-1] + spike - drop]
 
 
 def test_sma_and_rsi_indicators_match_pandas_reference():
@@ -69,16 +100,13 @@ def test_sma_and_rsi_indicators_match_pandas_reference():
         check_names=False,
     )
 
-    series = df["close"].astype("float64")
-    delta = series.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1 / 2, adjust=False).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 2, adjust=False).mean()
-    expected_rsi2 = 100 - 100 / (1 + gain / loss)
+    expected_rsi2 = reference_rsi2(df["close"])
     pd.testing.assert_series_equal(
         result["rsi2"].iloc[2:], expected_rsi2.iloc[2:], check_names=False
     )
 
-    expected_reversion = (result["sma_exit"] - df["close"]) / df["close"]
+    expected_sma_exit = df["close"].rolling(5).mean()
+    expected_reversion = (expected_sma_exit - df["close"]) / df["close"]
     pd.testing.assert_series_equal(
         result["expected_reversion"].iloc[4:],
         expected_reversion.iloc[4:],
@@ -92,34 +120,47 @@ def test_sma_and_rsi_indicators_match_pandas_reference():
 
 
 def test_entry_signal_exactly_on_pullback_candle():
-    df = build_candles(signal_candles())
+    closes = signal_candles()
+    df = build_candles(closes)
     strategy = make_strategy()
     df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
 
-    row = df.loc[210]
-    assert row["close"] > row["sma_trend"]
-    assert row["rsi2"] < 10.0
-    assert row["expected_reversion"] >= 0.003
+    close, sma_trend, _sma_exit, rsi2, expected_reversion = reference_indicators(
+        closes
+    )
+    expected_mask = (
+        (close > sma_trend) & (rsi2 < 10.0) & (expected_reversion >= 0.003)
+    )
+    assert list(close.index[expected_mask]) == [210]
+    assert close.loc[210] > sma_trend.loc[210]
+    assert rsi2.loc[210] < 10.0
+    assert expected_reversion.loc[210] >= 0.003
 
     result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
 
     signals = result["enter_long"]
+    assert list(signals.index[signals == 1]) == list(close.index[expected_mask])
     assert list(signals.index[signals == 1]) == [210]
     assert result.loc[210, "enter_tag"] == "rsi2_pullback"
     assert result.loc[209, "enter_tag"] is None
 
 
 def test_exit_signal_exactly_on_sma_exit_cross_candle():
-    df = build_candles(signal_candles())
+    closes = signal_candles()
+    df = build_candles(closes)
     strategy = make_strategy()
     df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
 
-    assert df.loc[213, "close"] <= df.loc[213, "sma_exit"]
-    assert df.loc[214, "close"] > df.loc[214, "sma_exit"]
+    close, _sma_trend, sma_exit, _rsi2, _rev = reference_indicators(closes)
+    expected_mask = reference_crossed_above(close, sma_exit)
+    assert list(close.index[expected_mask]) == [214]
+    assert close.loc[213] <= sma_exit.loc[213]
+    assert (close.loc[214:216] > sma_exit.loc[214:216]).all()
 
     result = strategy.populate_exit_trend(df, {"pair": "BTC/USDT"})
 
     signals = result["exit_long"]
+    assert list(signals.index[signals == 1]) == list(close.index[expected_mask])
     assert list(signals.index[signals == 1]) == [214]
     assert result.loc[214, "exit_tag"] == "sma5_cross"
     assert result.loc[213, "exit_tag"] is None
@@ -132,10 +173,16 @@ def test_trend_filter_blocks_entry_below_trend_sma():
     strategy = make_strategy()
     df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
 
-    row = df.loc[210]
-    assert row["close"] < row["sma_trend"]
-    assert row["rsi2"] < 10.0
-    assert row["expected_reversion"] >= 0.003
+    close, sma_trend, _sma_exit, rsi2, expected_reversion = reference_indicators(
+        closes
+    )
+    expected_mask = (
+        (close > sma_trend) & (rsi2 < 10.0) & (expected_reversion >= 0.003)
+    )
+    assert close.loc[210] < sma_trend.loc[210]
+    assert rsi2.loc[210] < 10.0
+    assert expected_reversion.loc[210] >= 0.003
+    assert not expected_mask.any()
 
     result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
     assert (result["enter_long"].fillna(0) == 0).all()
@@ -143,14 +190,93 @@ def test_trend_filter_blocks_entry_below_trend_sma():
 
 def test_fee_floor_blocks_entry_when_reversion_too_small():
     base = trend_base()
-    df = build_candles(base + [base[-1] - 0.1])
+    closes = base + [base[-1] - 0.45]
+    df = build_candles(closes)
     strategy = make_strategy()
     df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
 
-    row = df.loc[210]
-    assert row["close"] > row["sma_trend"]
-    assert row["rsi2"] < 10.0
-    assert row["expected_reversion"] < 0.003
+    close, sma_trend, _sma_exit, rsi2, expected_reversion = reference_indicators(
+        closes
+    )
+    expected_mask = (
+        (close > sma_trend) & (rsi2 < 10.0) & (expected_reversion >= 0.003)
+    )
+    last = len(closes) - 1
+    assert close.iloc[last] > sma_trend.iloc[last]
+    assert rsi2.iloc[last] < 10.0
+    assert 0.0025 < expected_reversion.iloc[last] < 0.003
+    assert not expected_mask.any()
+
+    result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
+    assert (result["enter_long"].fillna(0) == 0).all()
+
+
+def test_entry_signal_just_above_fee_floor():
+    base = trend_base()
+    closes = base + [base[-1] - 0.55]
+    df = build_candles(closes)
+    strategy = make_strategy()
+    df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
+
+    close, sma_trend, _sma_exit, rsi2, expected_reversion = reference_indicators(
+        closes
+    )
+    expected_mask = (
+        (close > sma_trend) & (rsi2 < 10.0) & (expected_reversion >= 0.003)
+    )
+    last = len(closes) - 1
+    assert close.iloc[last] > sma_trend.iloc[last]
+    assert rsi2.iloc[last] < 10.0
+    assert 0.003 <= expected_reversion.iloc[last] < 0.004
+    assert list(close.index[expected_mask]) == [210]
+
+    result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
+    signals = result["enter_long"]
+    assert list(signals.index[signals == 1]) == [210]
+    assert result.loc[210, "enter_tag"] == "rsi2_pullback"
+
+
+def test_entry_signal_rsi_just_below_ten():
+    closes = rsi_threshold_candles(spike=0.14, drop=0.8)
+    df = build_candles(closes)
+    strategy = make_strategy()
+    df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
+
+    close, sma_trend, _sma_exit, rsi2, expected_reversion = reference_indicators(
+        closes
+    )
+    expected_mask = (
+        (close > sma_trend) & (rsi2 < 10.0) & (expected_reversion >= 0.003)
+    )
+    last = len(closes) - 1
+    assert 8.0 < rsi2.iloc[last] < 10.0
+    assert close.iloc[last] > sma_trend.iloc[last]
+    assert expected_reversion.iloc[last] >= 0.003
+    assert list(close.index[expected_mask]) == [last]
+
+    result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
+    signals = result["enter_long"]
+    assert list(signals.index[signals == 1]) == [last]
+    assert result.loc[last, "enter_tag"] == "rsi2_pullback"
+
+
+def test_rsi_between_ten_and_twenty_blocks_entry():
+    closes = rsi_threshold_candles(spike=0.198, drop=0.8)
+    df = build_candles(closes)
+    strategy = make_strategy()
+    df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
+
+    close, sma_trend, _sma_exit, rsi2, expected_reversion = reference_indicators(
+        closes
+    )
+    expected_mask = (
+        (close > sma_trend) & (rsi2 < 10.0) & (expected_reversion >= 0.003)
+    )
+    last = len(closes) - 1
+    assert 10.0 < rsi2.iloc[last] < 20.0
+    assert close.iloc[last] > sma_trend.iloc[last]
+    assert expected_reversion.iloc[last] >= 0.003
+    assert not expected_mask.any()
 
     result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
     assert (result["enter_long"].fillna(0) == 0).all()

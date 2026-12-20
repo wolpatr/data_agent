@@ -36,8 +36,19 @@ def make_strategy():
     return BollingerReversion(CONFIG)
 
 
+def reference_bands(closes):
+    close = pd.Series(closes, dtype="float64")
+    mid = close.rolling(20).mean()
+    std = close.rolling(20).std(ddof=0)
+    return close, mid, mid + 2.0 * std, mid - 2.0 * std
+
+
+def reference_crossed_above(left, right):
+    return (left > right) & (left.shift(1) <= right.shift(1))
+
+
 def signal_candles():
-    return [100.0] * 60 + [90.0] + [100.0]
+    return [100.0] * 40 + [90.0, 95.0, 96.0, 105.0, 106.0, 107.0, 108.0]
 
 
 def test_bbands_dataframe_form_matches_pandas_reference():
@@ -81,56 +92,94 @@ def test_bbands_dataframe_form_matches_pandas_reference():
         (expected_mid - 2.0 * expected_std).iloc[19:],
         check_names=False,
     )
-    expected_reversion = (result["bb_mid"] - df["close"]) / df["close"]
+    expected_reversion = (expected_mid - df["close"]) / df["close"]
     pd.testing.assert_series_equal(
-        result["expected_reversion"], expected_reversion, check_names=False
+        result["expected_reversion"].iloc[19:],
+        expected_reversion.iloc[19:],
+        check_names=False,
     )
 
 
 def test_entry_signal_exactly_on_lower_band_fade_candle():
-    df = build_candles(signal_candles())
+    closes = signal_candles()
+    df = build_candles(closes)
     strategy = make_strategy()
     df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
 
-    row = df.loc[60]
-    assert row["close"] < row["bb_lower"]
-    assert row["expected_reversion"] >= 0.003
+    close, mid, _upper, lower = reference_bands(closes)
+    expected_reversion = (mid - close) / close
+    expected_mask = (close < lower) & (expected_reversion >= 0.003)
+    assert list(close.index[expected_mask]) == [40]
+    between = (close > lower) & (close < mid) & (expected_reversion >= 0.003)
+    assert list(close.index[between]) == [41, 42]
 
     result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
 
     signals = result["enter_long"]
-    assert list(signals.index[signals == 1]) == [60]
-    assert result.loc[60, "enter_tag"] == "bollinger_lower_fade"
-    assert result.loc[59, "enter_tag"] is None
+    assert list(signals.index[signals == 1]) == list(close.index[expected_mask])
+    assert list(signals.index[signals == 1]) == [40]
+    assert result.loc[40, "enter_tag"] == "bollinger_lower_fade"
+    assert result.loc[39, "enter_tag"] is None
 
 
 def test_exit_signal_exactly_on_middle_band_cross_candle():
-    df = build_candles(signal_candles())
+    closes = signal_candles()
+    df = build_candles(closes)
     strategy = make_strategy()
     df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
 
-    assert df.loc[60, "close"] <= df.loc[60, "bb_mid"]
-    assert df.loc[61, "close"] > df.loc[61, "bb_mid"]
+    close, mid, _upper, lower = reference_bands(closes)
+    expected_mask = reference_crossed_above(close, mid)
+    assert list(close.index[expected_mask]) == [43]
+    assert reference_crossed_above(close, lower).loc[41]
+    assert close.loc[41] < mid.loc[41]
+    assert (close.loc[43:46] > mid.loc[43:46]).all()
 
     result = strategy.populate_exit_trend(df, {"pair": "BTC/USDT"})
 
     signals = result["exit_long"]
-    assert list(signals.index[signals == 1]) == [61]
-    assert result.loc[61, "exit_tag"] == "bollinger_mid_cross"
-    assert result.loc[60, "exit_tag"] is None
+    assert list(signals.index[signals == 1]) == list(close.index[expected_mask])
+    assert list(signals.index[signals == 1]) == [43]
+    assert result.loc[43, "exit_tag"] == "bollinger_mid_cross"
+    assert result.loc[42, "exit_tag"] is None
 
 
 def test_fee_floor_blocks_entry_below_lower_band():
-    df = build_candles([100.0] * 40 + [99.999])
+    closes = [100.0] * 40 + [100.0 - 0.294]
+    df = build_candles(closes)
     strategy = make_strategy()
     df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
 
-    row = df.loc[40]
-    assert row["close"] < row["bb_lower"]
-    assert row["expected_reversion"] < 0.003
+    close, mid, _upper, lower = reference_bands(closes)
+    expected_reversion = (mid - close) / close
+    last = len(closes) - 1
+    assert close.iloc[last] < lower.iloc[last]
+    assert 0.0025 < expected_reversion.iloc[last] < 0.003
+    expected_mask = (close < lower) & (expected_reversion >= 0.003)
+    assert not expected_mask.any()
 
     result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
     assert (result["enter_long"].fillna(0) == 0).all()
+
+
+def test_entry_signal_just_above_fee_floor():
+    closes = [100.0] * 40 + [100.0 - 0.357]
+    df = build_candles(closes)
+    strategy = make_strategy()
+    df = strategy.populate_indicators(df, {"pair": "BTC/USDT"})
+
+    close, mid, _upper, lower = reference_bands(closes)
+    expected_reversion = (mid - close) / close
+    last = len(closes) - 1
+    assert close.iloc[last] < lower.iloc[last]
+    assert 0.003 <= expected_reversion.iloc[last] < 0.004
+    expected_mask = (close < lower) & (expected_reversion >= 0.003)
+    assert list(close.index[expected_mask]) == [40]
+
+    result = strategy.populate_entry_trend(df, {"pair": "BTC/USDT"})
+    signals = result["enter_long"]
+    assert list(signals.index[signals == 1]) == [40]
+    assert result.loc[40, "enter_tag"] == "bollinger_lower_fade"
 
 
 def test_zero_volume_blocks_entry_and_exit():
