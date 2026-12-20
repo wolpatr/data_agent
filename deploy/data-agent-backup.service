@@ -1,0 +1,8 @@
+[Unit]
+Description=data_agent SQLite and state backup
+
+[Service]
+Type=oneshot
+User=hermes
+ExecStart=/home/hermes/bin/data-agent-backup
+Nice=10

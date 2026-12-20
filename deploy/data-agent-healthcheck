@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Loopback health probe for data_agent. Logs state/runmode and fails when the
+# REST API is unreachable; it never re-arms the bot (manual re-arm policy).
+# Installed to /home/hermes/bin/data-agent-healthcheck (mode 755); run by
+# data-agent-healthcheck.timer as user hermes.
+set -euo pipefail
+
+APP_DIR=/home/hermes/work/data_agent
+CFG="$APP_DIR/bot/config-private.json"
+
+curl -fsS --max-time 5 http://127.0.0.1:8080/api/v1/ping >/dev/null
+
+python3 - "$CFG" <<'PY'
+import base64
+import json
+import sys
+import urllib.request
+
+api = json.load(open(sys.argv[1], encoding="utf-8"))["api_server"]
+token = base64.b64encode(f'{api["username"]}:{api["password"]}'.encode()).decode()
+req = urllib.request.Request(
+    "http://127.0.0.1:8080/api/v1/show_config",
+    headers={"Authorization": f"Basic {token}"},
+)
+with urllib.request.urlopen(req, timeout=5) as response:
+    data = json.load(response)
+print("data-agent health: state=%s runmode=%s" % (data.get("state"), data.get("runmode")))
+PY

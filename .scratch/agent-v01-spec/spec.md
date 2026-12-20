@@ -116,7 +116,7 @@ Tests (red → green, in order):
 
 1. Full pytest suite green (T1–T8).
 2. `freqtrade list-strategies` resolves `EmaCrossBaseline` from `bot/config.json`.
-3. `freqtrade validate-config`(schema) passes for the public config and the merged overlay.
+3. Schema validation passes for the public config and the merged overlay — verified via the pytest suite (`validate_config_schema`, T7/T8) and `freqtrade show-config` (freqtrade 2026.10 has no `validate-config` subcommand).
 4. Code review (skill) passes; work committed to `master`.
 5. First-run smoke (playbook checklist) is a manual step for the user: `install-ui`, `recursive-analysis`, `download-data`, then start + re-arm.
 

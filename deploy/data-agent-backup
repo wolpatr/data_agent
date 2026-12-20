@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Daily local backup for data_agent: SQLite online .backup + integrity check,
+# private config copy, v0.2 news archive snapshot, 30-day retention.
+# Installed to /home/hermes/bin/data-agent-backup (mode 755); run by
+# data-agent-backup.timer as user hermes. Never cp a live WAL database - the
+# DB runs in WAL mode and .backup is the only safe online copy.
+set -euo pipefail
+
+APP_DIR=/home/hermes/work/data_agent
+BACKUP_DIR=/home/hermes/backups/data-agent
+DB="$APP_DIR/bot/tradesv3.dryrun.sqlite"
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+
+umask 077
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+
+if [ -f "$DB" ]; then
+  sqlite3 "$DB" ".backup '$BACKUP_DIR/tradesv3.dryrun-$STAMP.sqlite'"
+  sqlite3 "$BACKUP_DIR/tradesv3.dryrun-$STAMP.sqlite" "PRAGMA integrity_check;" | grep -qx ok
+fi
+
+if [ -f "$APP_DIR/bot/config-private.json" ]; then
+  install -m 600 "$APP_DIR/bot/config-private.json" "$BACKUP_DIR/config-private-$STAMP.json"
+fi
+
+if [ -d "$APP_DIR/bot/user_data/news" ]; then
+  tar -C "$APP_DIR/bot/user_data" -czf "$BACKUP_DIR/news-$STAMP.tar.gz" news
+fi
+
+find "$BACKUP_DIR" -type f -mtime +30 -delete
+
+echo "data-agent backup ok $STAMP"

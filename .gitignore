@@ -6,6 +6,9 @@ bot/config-private.json
 bot/tradesv3.dryrun.sqlite*
 bot/bot.log*
 bot/user_data/data/
+bot/user_data/news/
+bot/user_data/models/
+bot/user_data/macro/
 bot/user_data/hyperopt_results/
 bot/user_data/backtest_results/
 bot/config-private.json

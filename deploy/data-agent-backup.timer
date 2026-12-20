@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily data_agent backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+Persistent=true
+RandomizedDelaySec=5m
+
+[Install]
+WantedBy=timers.target
