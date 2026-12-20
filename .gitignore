@@ -11,4 +11,5 @@ bot/user_data/models/
 bot/user_data/macro/
 bot/user_data/hyperopt_results/
 bot/user_data/backtest_results/
+bot/user_data/audit/
 bot/config-private.json

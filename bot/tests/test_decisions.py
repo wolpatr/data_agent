@@ -1,0 +1,153 @@
+import json
+
+from bot.dashboard.decisions import (
+    correlate_decisions,
+    filter_decisions,
+    live_decision_context,
+    load_decisions,
+)
+
+
+def record(strategy="EmaCrossBaseline", pair="BTC/USDT", candle="2026-12-20T13:00:00Z", action="HOLD", **extra):
+    payload = {
+        "schema_version": 1,
+        "strategy": strategy,
+        "pair": pair,
+        "candle_start": candle,
+        "candle_close": "2026-12-20T14:00:00Z",
+        "action": action,
+        "reasons": ["no entry: no golden cross", "no exit: EMA12 >= EMA26"],
+        "context": {},
+        "signal": {"enter_long": 1 if action == "ENTER" else 0, "exit_long": 1 if action == "EXIT" else 0},
+    }
+    payload.update(extra)
+    return payload
+
+
+def test_load_decisions_dedupes_sorts_and_tolerates_malformed_lines(tmp_path):
+    (tmp_path / "decisions-2026-12-20.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps(record(candle="2026-12-20T12:00:00Z", action="HOLD")),
+                json.dumps(record(candle="2026-12-20T13:00:00Z", action="ENTER")),
+                "{not valid json",
+                "[]",
+                json.dumps(record(candle="2026-12-20T13:00:00Z", action="ENTER", reasons=["newer duplicate"])),
+            ]
+        )
+        + "\npartial-line-without-newline",
+        encoding="utf-8",
+    )
+    feed = load_decisions(tmp_path)
+    assert len(feed.records) == 2
+    assert feed.malformed == 3
+    assert feed.records[0]["candle_start"] == "2026-12-20T13:00:00Z"
+    assert feed.records[0]["reasons"] == ["newer duplicate"]
+    assert feed.records[1]["candle_start"] == "2026-12-20T12:00:00Z"
+    assert feed.files == ["decisions-2026-12-20.jsonl"]
+
+
+def test_load_decisions_missing_directory_is_empty(tmp_path):
+    feed = load_decisions(tmp_path / "missing")
+    assert feed.records == []
+    assert feed.malformed == 0
+
+
+def test_filter_decisions_entries_exits_hold_and_all():
+    records = [
+        record(action="ENTER", candle="2026-12-20T10:00:00Z"),
+        record(action="EXIT", candle="2026-12-20T11:00:00Z"),
+        record(action="HOLD", candle="2026-12-20T12:00:00Z"),
+    ]
+    assert [r["action"] for r in filter_decisions(records, "all")] == ["ENTER", "EXIT", "HOLD"]
+    assert [r["action"] for r in filter_decisions(records, "entries")] == ["ENTER"]
+    assert [r["action"] for r in filter_decisions(records, "exits")] == ["EXIT"]
+    assert [r["action"] for r in filter_decisions(records, "hold")] == ["HOLD"]
+
+
+def test_correlate_decisions_links_trade_id_and_annotates_blockers():
+    open_trade = {
+        "trade_id": 11,
+        "pair": "BTC/USDT",
+        "strategy": "EmaCrossBaseline",
+        "open_date": "2026-12-20 13:05:00",
+    }
+    locked = [{"pair": "BTC/USDT", "reason": "StoplossGuard", "lock_end_time": "2026-12-21 00:00:00"}]
+    enter_record = record(action="ENTER", candle="2026-12-20T13:00:00Z")
+    linked = correlate_decisions([enter_record], open_trades=[open_trade], state="running", max_open_trades=1)
+    assert linked[0]["trade_id"] == "11"
+    assert linked[0]["blocked_by"] is None
+
+    blocked_lock = correlate_decisions(
+        [record(action="ENTER", candle="2026-12-20T13:00:00Z")],
+        open_trades=[],
+        locks=locked,
+        state="running",
+        max_open_trades=1,
+    )
+    assert blocked_lock[0]["blocked_by"] == "lock: StoplossGuard"
+
+    blocked_state = correlate_decisions(
+        [record(action="ENTER", candle="2026-12-20T13:00:00Z")],
+        open_trades=[],
+        state="paused",
+    )
+    assert blocked_state[0]["blocked_by"] == "bot paused"
+
+    blocked_capacity = correlate_decisions(
+        [
+            record(
+                action="ENTER",
+                candle="2026-12-20T15:00:00Z",
+                candle_close="2026-12-20T16:00:00Z",
+            )
+        ],
+        open_trades=[open_trade],
+        state="running",
+        max_open_trades=1,
+    )
+    assert blocked_capacity[0]["blocked_by"] == "max_open_trades full"
+
+    no_trade = correlate_decisions(
+        [record(action="ENTER", candle="2026-12-20T13:00:00Z")],
+        open_trades=[],
+        state="running",
+        max_open_trades=3,
+    )
+    assert no_trade[0]["blocked_by"] == "no trade recorded"
+
+    exit_record = record(action="EXIT", candle="2026-12-20T13:00:00Z")
+    closed_trade = {
+        "trade_id": 12,
+        "pair": "BTC/USDT",
+        "strategy": "EmaCrossBaseline",
+        "close_date": "2026-12-20 13:20:00",
+    }
+    exit_linked = correlate_decisions([exit_record], closed_trades=[closed_trade], state="running")
+    assert exit_linked[0]["trade_id"] == "12"
+    assert exit_linked[0]["blocked_by"] is None
+    # Original input record was not mutated.
+    assert "trade_id" not in enter_record
+
+
+def test_live_decision_context_parses_pair_history_shape():
+    payload = {
+        "pair": "BTC/USDT",
+        "timeframe": "1h",
+        "columns": ["date", "close", "volume", "ema_fast", "ema_slow", "do_predict", "up", "&-up_flat"],
+        "data": [
+            ["2026-12-20T12:00:00Z", 46900.0, 1000.0, 46800.0, 46700.0, 1, 0.5, "up"],
+            ["2026-12-20T13:00:00Z", 47500.0, 1200.0, 47100.0, 47000.0, 1, 0.42, "flat"],
+        ],
+        "last_analyzed": "2026-12-20T14:00:05Z",
+    }
+    context = live_decision_context(payload)
+    assert context["pair"] == "BTC/USDT"
+    assert context["prediction"] == "flat"
+    assert context["up_proba"] == 0.42
+    assert context["do_predict"] == 1
+    assert context["columns"]["close"] == 47500.0
+    assert context["columns"]["ema_fast"] == 47100.0
+    assert context["last_analyzed"] == "2026-12-20T14:00:05Z"
+    assert live_decision_context({"columns": [], "data": []}) is None
+    assert live_decision_context(None) is None

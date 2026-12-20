@@ -5,7 +5,11 @@ description = "Autonomous crypto trading agent - freqtrade dry-run v0.1 (spec: .
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.162",
     "freqtrade>=2026.10",
+    "httpx>=0.28",
+    "jinja2>=3.1",
+    "uvicorn>=0.54",
 ]
 
 [dependency-groups]

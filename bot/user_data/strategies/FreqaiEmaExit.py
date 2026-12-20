@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pandas as pd
 import talib.abstract as ta
+from decision_audit import record_decision
 from featurelab import fee_aware_label_classes, market_features
 from freqtrade.strategy import IStrategy
 from newsfeed import merge_article_features
@@ -149,6 +150,14 @@ class FreqaiEmaExit(IStrategy):
              & (dataframe["volume"] > 0)),
             ["exit_long", "exit_tag"],
         ] = (1, "ema_exit")
+        record_decision(
+            self.config,
+            dataframe,
+            metadata,
+            strategy_name=self.__class__.__name__,
+            timeframe=self.timeframe,
+            entry_proba=self.entry_proba,
+        )
         return dataframe
 
     def bot_loop_start(self, current_time: dt.datetime, **kwargs) -> None:

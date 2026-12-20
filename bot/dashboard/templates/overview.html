@@ -1,0 +1,531 @@
+{% extends "base.html" %}
+{% block title %}Overview · data-agent dashboard{% endblock %}
+{% block body %}
+<div class="app-shell">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">◈</span>
+      <div>
+        <p class="eyebrow">data-agent</p>
+        <h1>Companion dashboard</h1>
+      </div>
+    </div>
+    <div class="topbar-meta">
+      <span class="muted small">Updated <time datetime="{{ data.refreshed_at }}">{{ data.refreshed_at }}</time></span>
+      <a class="btn btn-small" href="/?decision_filter={{ decision_filter }}&refresh=1">Refresh</a>
+      <form method="post" action="/logout" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-small">Sign out</button>
+      </form>
+    </div>
+  </header>
+
+  <section id="status" data-state="{{ data.state.state }}" class="status-banner state-{{ data.state.state }}{% if data.state.stale %} is-stale{% endif %}{% if data.from_snapshot %} is-snapshot{% endif %}" aria-labelledby="status-heading">
+    <div class="status-main">
+      <span id="state-pill" class="pill state-pill state-{{ data.state.state }}">{{ data.state.label }}</span>
+      <span class="mode-badge mode-{{ data.mode_badge[0] }}">{{ data.mode_badge[1] }}</span>
+      <span class="status-strategy">
+        <strong>{{ data.config.strategy or 'no strategy reported' }}</strong>
+        <span class="muted">· {{ data.config.timeframe or '—' }} · {{ data.config.exchange or 'exchange ?' }}</span>
+      </span>
+    </div>
+    <div class="status-detail">
+      <span class="muted small">{{ data.config.bot_name or 'data-agent' }}</span>
+      {% if data.from_snapshot %}
+      <span class="warning-text">Showing last known snapshot from {{ data.snapshot_at|fmt_ts }} (stale).</span>
+      {% endif %}
+      {% if data.state.stale and data.state.stale_warning %}
+      <span class="warning-text" role="status">{{ data.state.stale_warning }}</span>
+      {% endif %}
+    </div>
+    {% if data.error_message %}
+    <p class="flash flash-error" id="bot-error" role="alert">{{ data.error_message }}</p>
+    {% endif %}
+    <p class="fine-print">The dashboard is a separate process and stays up when the bot is down. It never auto-starts or re-arms the bot.</p>
+  </section>
+
+  {% if action_result %}
+  <div class="flash flash-ok" role="status">
+    <strong>{{ action_result.message }}</strong>
+    {% if action_result.reason %}<span>Reason: {{ action_result.reason }}</span>{% endif %}
+    {% if action_result.row %}<code class="intervention-row">{{ action_result.row }}</code>{% endif %}
+    {% if action_result.warning %}<span class="warning-text">{{ action_result.warning }}</span>{% endif %}
+  </div>
+  {% endif %}
+  {% if action_error %}
+  <div class="flash flash-error" role="alert"><strong>Action rejected:</strong> {{ action_error }}</div>
+  {% endif %}
+
+  <section class="summary-strip" aria-label="At a glance summary">
+    <div class="metric card">
+      <span class="metric-label">Balance / equity</span>
+      <span class="metric-value">{{ data.balance.get('total')|fmt_num }}</span>
+      <span class="metric-note">{{ data.balance.get('note') or (data.config.stake_currency or '') }}</span>
+    </div>
+    <div class="metric card">
+      <span class="metric-label">Total PnL</span>
+      <span class="metric-value {% if (data.profit.get('profit_all_coin') or 0) < 0 %}neg{% elif (data.profit.get('profit_all_coin') or 0) > 0 %}pos{% endif %}">{{ data.profit.get('profit_all_coin')|fmt_num }} {{ data.config.stake_currency or '' }}</span>
+      <span class="metric-note">{{ data.profit.get('profit_all_ratio')|fmt_pct }}</span>
+    </div>
+    <div class="metric card">
+      <span class="metric-label">Closed PnL</span>
+      <span class="metric-value">{{ data.profit.get('profit_closed_coin')|fmt_num }} {{ data.config.stake_currency or '' }}</span>
+      <span class="metric-note">{{ data.profit.get('profit_closed_ratio')|fmt_pct }}</span>
+    </div>
+    <div class="metric card">
+      <span class="metric-label">Closed trades / gate</span>
+      <span class="metric-value">{{ data.summary.closed_trade_count }} <span class="muted">/ {{ data.summary.gate_target }}</span></span>
+      <progress max="{{ data.summary.gate_target }}" value="{{ data.summary.gate_progress }}" aria-label="Gate progress"></progress>
+      <span class="metric-note">First trade: {{ data.summary.first_trade_date|fmt_ts }}</span>
+    </div>
+    <div class="metric card">
+      <span class="metric-label">Open trades</span>
+      <span class="metric-value">{{ data.summary.open_count }} <span class="muted">/ {{ data.summary.max_open_trades if data.summary.max_open_trades is not none else '—' }}</span></span>
+      <span class="metric-note">max_open_trades {{ data.summary.max_open_trades if data.summary.max_open_trades is not none else '—' }}</span>
+    </div>
+    <div class="metric card">
+      <span class="metric-label">Win rate</span>
+      <span class="metric-value">{{ data.profit.get('winrate')|fmt_pct }}</span>
+      <span class="metric-note">{{ data.summary.trade_count }} total trades</span>
+    </div>
+    <div class="metric card">
+      <span class="metric-label">Max drawdown</span>
+      <span class="metric-value">{{ data.profit.get('max_drawdown')|fmt_pct }}</span>
+      <span class="metric-note">current {{ data.profit.get('current_drawdown')|fmt_pct }}</span>
+    </div>
+    <div class="metric card">
+      <span class="metric-label">Active locks</span>
+      <span class="metric-value">{{ data.summary.active_locks }}</span>
+      <span class="metric-note">{{ data.whitelist.length }} whitelisted pair(s)</span>
+    </div>
+  </section>
+
+  <div class="layout-grid">
+    <main class="main-column">
+      <section id="open-trades" class="panel card" aria-labelledby="open-title">
+        <div class="panel-head">
+          <h2 id="open-title">Open trades</h2>
+          <span class="muted small">{{ data.open_trades|length }} open</span>
+        </div>
+        {% if data.open_trades %}
+        <div class="table-wrap">
+          <table class="responsive">
+            <thead>
+              <tr>
+                <th>Pair / strategy</th><th>Amount</th><th>Entry / current</th><th>PnL % / abs</th>
+                <th>Stop dist.</th><th>Entry tag</th><th>Opened</th><th>Order</th><th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for trade in data.open_trades %}
+              {% set orders = trade.get('orders') or [] %}
+              <tr>
+                <td data-label="Pair / strategy"><strong>{{ trade.get('pair') }}</strong><span class="muted small">{{ trade.get('strategy') or '—' }}</span></td>
+                <td data-label="Amount" class="num">{{ trade.get('amount')|fmt_num(6) }}</td>
+                <td data-label="Entry / current" class="num">{{ trade.get('open_rate')|fmt_num }}<span class="muted small">now {{ trade.get('current_rate')|fmt_num }}</span></td>
+                <td data-label="PnL % / abs" class="num"><span class="{% if (trade.get('total_profit_ratio') or 0) < 0 %}neg{% elif (trade.get('total_profit_ratio') or 0) > 0 %}pos{% endif %}">{{ trade.get('total_profit_ratio')|fmt_pct }}</span><span class="muted small">{{ trade.get('total_profit_abs')|fmt_num }}</span></td>
+                <td data-label="Stop dist." class="num">{{ trade.get('stoploss_current_dist_pct', trade.get('stoploss_current_dist'))|fmt_num }}</td>
+                <td data-label="Entry tag">{{ trade.get('enter_tag') or '—' }}</td>
+                <td data-label="Opened">{{ trade.get('open_date')|fmt_ts }}</td>
+                <td data-label="Order">{{ (orders[-1].get('status') if orders and orders[-1] is mapping else '—') or '—' }}</td>
+                <td data-label="Action">
+                  <button type="button" class="btn btn-danger btn-small js-force-exit"
+                          data-trade-id="{{ trade.get('trade_id', trade.get('id')) }}"
+                          data-pair="{{ trade.get('pair') }}"
+                          {% if data.state.state not in ['running', 'paused'] %}disabled{% endif %}
+                          title="Force-exit this trade (asks for confirmation and reason)">
+                    Force-exit
+                  </button>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="empty-state">No open trades{% if data.state.state == 'unreachable' %} in the last known snapshot{% endif %}.</p>
+        {% endif %}
+      </section>
+
+      <section id="decisions" class="panel card" aria-labelledby="decisions-title">
+        <div class="panel-head">
+          <div>
+            <h2 id="decisions-title">Decision audit trail</h2>
+            <p class="muted small">Durable JSONL under <code>bot/user_data/audit/</code> — one record per pair-candle, including HOLD. Backtest/hyperopt never writes.</p>
+          </div>
+          <span class="muted small">{{ data.decision_feed.files|length }} file(s){% if data.decision_feed.malformed %} · {{ data.decision_feed.malformed }} malformed line(s) skipped{% endif %}</span>
+        </div>
+
+        {% if data.live_contexts %}
+        <div class="context-grid" aria-label="Latest analyzed candle context">
+          {% for ctx in data.live_contexts %}
+          <div class="context-card">
+            <div class="context-head">
+              <strong>{{ ctx.pair }}</strong>
+              <span class="muted small">{{ ctx.timeframe }} · analyzed {{ ctx.last_analyzed|fmt_ts }}</span>
+            </div>
+            <dl class="kv">
+              <dt>Close</dt><dd class="num">{{ ctx.columns.get('close')|fmt_num }}</dd>
+              <dt>EMA 12 / 26</dt><dd class="num">{{ ctx.columns.get('ema_fast')|fmt_num }} / {{ ctx.columns.get('ema_slow')|fmt_num }}</dd>
+              {% if ctx.do_predict is not none %}
+              <dt>FreqAI</dt><dd>do_predict={{ ctx.do_predict }} · pred={{ ctx.prediction or '—' }} · up={{ ctx.up_proba|fmt_num(3) }}</dd>
+              {% endif %}
+              <dt>Signal tags</dt><dd>{{ ctx.columns.get('enter_tag') or ctx.columns.get('exit_tag') or '—' }}</dd>
+            </dl>
+          </div>
+          {% endfor %}
+        </div>
+        {% endif %}
+
+        <nav class="tabs" aria-label="Decision filter">
+          <a class="tab {% if decision_filter == 'all' %}is-active{% endif %}" href="/?decision_filter=all#decisions">All</a>
+          <a class="tab {% if decision_filter == 'entries' %}is-active{% endif %}" href="/?decision_filter=entries#decisions">Entries</a>
+          <a class="tab {% if decision_filter == 'exits' %}is-active{% endif %}" href="/?decision_filter=exits#decisions">Exits</a>
+          <a class="tab {% if decision_filter == 'hold' %}is-active{% endif %}" href="/?decision_filter=hold#decisions">Hold</a>
+        </nav>
+
+        {% if decisions %}
+        <div class="table-wrap">
+          <table class="decisions-table responsive">
+            <thead>
+              <tr>
+                <th>Candle</th><th>Pair / strategy</th><th>Action</th>
+                <th>Rule-level reasons</th><th>Context</th><th>Trade / annotation</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for rec in decisions %}
+              <tr>
+                <td data-label="Candle" class="nowrap">{{ rec.get('candle_start')|fmt_ts }}</td>
+                <td data-label="Pair / strategy"><strong>{{ rec.get('pair') }}</strong><span class="muted small">{{ rec.get('strategy') }}</span></td>
+                <td data-label="Action"><span class="action-badge action-{{ (rec.get('action') or 'hold')|lower }}">{{ rec.get('action') or 'HOLD' }}</span></td>
+                <td data-label="Rule-level reasons">
+                  <ul class="reason-list">
+                    {% for reason in rec.get('reasons') or [] %}
+                    <li>{{ reason }}</li>
+                    {% endfor %}
+                  </ul>
+                </td>
+                <td data-label="Context" class="small">
+                  {% set ctx = rec.get('context') or {} %}
+                  {% if ctx.get('ema_fast') is not none %}EMA {{ ctx.get('ema_fast')|fmt_num(2) }}/{{ ctx.get('ema_slow')|fmt_num(2) }}{% endif %}
+                  {% if ctx.get('prediction') %} · pred {{ ctx.get('prediction') }}{% endif %}
+                  {% if ctx.get('up_proba') is not none %} · up {{ ctx.get('up_proba')|fmt_num(3) }} vs {{ ctx.get('entry_threshold')|fmt_num(2) }}{% endif %}
+                  {% if ctx.get('do_predict') is not none %} · do_predict {{ ctx.get('do_predict') }}{% endif %}
+                </td>
+                <td data-label="Trade / annotation">
+                  {% if rec.get('trade_id') %}
+                  <span class="pill pill-neutral">trade #{{ rec.get('trade_id') }}</span>
+                  {% endif %}
+                  {% if rec.get('blocked_by') %}
+                  <span class="pill pill-warn">{{ rec.get('blocked_by') }}</span>
+                  {% endif %}
+                  {% if not rec.get('trade_id') and not rec.get('blocked_by') %}—{% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="empty-state">No decision records for this filter yet. The audit writer appends JSONL records when the bot runs in dry-run/live; HOLD decisions are included.</p>
+        {% endif %}
+      </section>
+
+      <section id="closed-trades" class="panel card" aria-labelledby="closed-title">
+        <div class="panel-head">
+          <h2 id="closed-title">Closed trades</h2>
+          <span class="muted small">Newest first · showing up to 50 of {{ data.closed_trades|length }}</span>
+        </div>
+        {% if data.closed_trades %}
+        <div class="table-wrap">
+          <table class="responsive">
+            <thead>
+              <tr>
+                <th>Pair / strategy</th><th>Opened / closed</th><th>Entry / exit</th>
+                <th>PnL % / abs</th><th>Exit reason</th><th>Entry tag</th><th>Duration</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for trade in data.closed_trades[:50] %}
+              <tr>
+                <td data-label="Pair / strategy"><strong>{{ trade.get('pair') }}</strong><span class="muted small">{{ trade.get('strategy') or '—' }}</span></td>
+                <td data-label="Opened / closed">{{ trade.get('open_date')|fmt_ts }}<span class="muted small">closed {{ trade.get('close_date')|fmt_ts }}</span></td>
+                <td data-label="Entry / exit" class="num">{{ trade.get('open_rate')|fmt_num }}<span class="muted small">exit {{ trade.get('close_rate')|fmt_num }}</span></td>
+                <td data-label="PnL % / abs" class="num"><span class="{% if (trade.get('close_profit') or 0) < 0 %}neg{% elif (trade.get('close_profit') or 0) > 0 %}pos{% endif %}">{{ trade.get('close_profit')|fmt_pct }}</span><span class="muted small">{{ trade.get('close_profit_abs')|fmt_num }}</span></td>
+                <td data-label="Exit reason">{{ trade.get('exit_reason') or '—' }}</td>
+                <td data-label="Entry tag">{{ trade.get('enter_tag') or '—' }}</td>
+                <td data-label="Duration">{{ trade.get('open_date')|duration_between(trade.get('close_date')) }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <p class="empty-state">No closed trades yet.</p>
+        {% endif %}
+      </section>
+
+      <section id="strategy-experiments" class="two-col">
+        <article class="panel card" aria-labelledby="strategy-title">
+          <div class="panel-head">
+            <h2 id="strategy-title">Active strategy <span class="muted small">· live / paper bot</span></h2>
+          </div>
+          {% if data.config.strategy %}
+          <dl class="kv">
+            <dt>Strategy</dt><dd><strong>{{ data.config.strategy }}</strong></dd>
+            <dt>Timeframe</dt><dd>{{ data.config.timeframe or '—' }}</dd>
+            <dt>Exchange</dt><dd>{{ data.config.exchange or '—' }}</dd>
+            <dt>Mode</dt><dd>{{ data.mode_badge[1] }} · runmode {{ data.config.runmode or '—' }}</dd>
+            <dt>Stake</dt><dd class="num">{{ data.config.stake_amount|fmt_num }} {{ data.config.stake_currency or '' }}</dd>
+            <dt>Max open trades</dt><dd>{{ data.config.max_open_trades if data.config.max_open_trades is not none else '—' }}</dd>
+            <dt>Stoploss</dt><dd class="num">{{ data.config.stoploss|fmt_pct }}</dd>
+            <dt>Minimal ROI</dt><dd>{{ data.config.minimal_roi if data.config.minimal_roi else '{}' }}</dd>
+            <dt>force_entry_enable</dt><dd>{{ data.config.force_entry_enable if data.config.force_entry_enable is not none else '—' }}</dd>
+            <dt>Versions</dt><dd>freqtrade {{ data.config.version or '—' }} · API {{ data.config.api_version or '—' }}</dd>
+          </dl>
+          {% if data.strategy.params %}
+          <h3>Selected parameters</h3>
+          <dl class="kv">
+            {% for param in data.strategy.params %}
+            <dt>{{ param.name }}</dt><dd class="num">{{ param.value }}</dd>
+            {% endfor %}
+          </dl>
+          {% endif %}
+          {% if data.strategy.name and data.strategy.params is defined and not data.strategy.params %}
+          <p class="muted small">No strategy parameters reported (source code is intentionally not displayed).</p>
+          {% endif %}
+          {% else %}
+          <p class="empty-state">Strategy information unavailable while the bot is unreachable.</p>
+          {% endif %}
+        </article>
+
+        <article id="experiments" class="panel card" aria-labelledby="experiments-title">
+          <div class="panel-head">
+            <h2 id="experiments-title">Experiments <span class="muted small">· walk-forward (offline)</span></h2>
+            <span class="muted small">Ranked by test-fold Sharpe</span>
+          </div>
+          {% if data.experiments.errors %}
+          <ul class="error-list" role="alert">
+            {% for err in data.experiments.errors %}<li>{{ err }}</li>{% endfor %}
+          </ul>
+          {% endif %}
+          {% if data.experiments.empty %}
+          <p class="empty-state" id="experiments-empty">{{ data.experiments.message }}</p>
+          <p class="muted small">Expected future layout: <code>docs/experiments/&lt;exp-id&gt;/run.json</code> plus an optional read-only SQLite trials ledger.</p>
+          {% else %}
+          <div class="table-wrap">
+            <table class="experiments-table responsive">
+              <thead>
+                <tr>
+                  <th>Experiment / trial</th><th>Strategy / model</th><th>Window</th>
+                  <th>Git SHA</th><th>Config hash</th><th>Ann. return</th><th>Sharpe</th>
+                  <th>Max DD</th><th>Win rate</th><th>Trades</th><th>Export</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for run in data.experiments.runs %}
+                <tr>
+                  <td data-label="Experiment / trial"><strong>{{ run.exp_id }}</strong>{% if run.trial_id %}<span class="muted small">trial {{ run.trial_id }}</span>{% endif %}<span class="muted small">{{ run.source }}</span></td>
+                  <td data-label="Strategy / model">{{ run.strategy or '—' }}<span class="muted small">{{ run.model or '—' }}</span></td>
+                  <td data-label="Window">{{ run.window or '—' }}</td>
+                  <td data-label="Git SHA" class="mono">{{ run.git_sha|short_sha }}</td>
+                  <td data-label="Config hash" class="mono">{{ run.config_hash|short_sha }}</td>
+                  <td data-label="Ann. return" class="num">{{ run.annualized_return|fmt_pct }}</td>
+                  <td data-label="Sharpe" class="num"><strong>{{ run.test_fold_sharpe|fmt_num(3) }}</strong></td>
+                  <td data-label="Max DD" class="num">{{ run.max_drawdown|fmt_pct }}</td>
+                  <td data-label="Win rate" class="num">{{ run.winrate|fmt_pct }}</td>
+                  <td data-label="Trades" class="num">{{ run.trade_count if run.trade_count is not none else '—' }}</td>
+                  <td data-label="Export" class="small">{{ run.export_path or '—' }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% endif %}
+        </article>
+      </section>
+
+      <section id="health" class="panel card" aria-labelledby="health-title">
+        <div class="panel-head">
+          <h2 id="health-title">Health &amp; errors</h2>
+          <span class="muted small">Loopback REST: {{ data.errors|length }} source error(s)</span>
+        </div>
+        <div class="health-grid">
+          <div class="health-card">
+            <h3>Bot health</h3>
+            <dl class="kv">
+              <dt>Last process</dt><dd>{{ data.state.last_process_ts|fmt_ts }}{% if data.state.last_process_age_seconds is not none %} <span class="muted">({{ data.state.last_process_age_seconds }}s ago)</span>{% endif %}</dd>
+              <dt>Uptime</dt><dd>{{ data.state.uptime_seconds|fmt_duration }}</dd>
+              <dt>Bot start</dt><dd>{{ data.state.bot_start_ts|fmt_ts }}</dd>
+              <dt>Whitelist</dt><dd>{% for pair in data.whitelist.whitelist %}<span class="pill pill-neutral">{{ pair }}</span> {% else %}—{% endfor %}</dd>
+            </dl>
+            {% if data.errors %}
+            <ul class="error-list" role="alert">
+              {% for err in data.errors %}
+              <li><strong>{{ err.source }}</strong>: {{ err.message }}{% if err.status_code %} (HTTP {{ err.status_code }}){% endif %}</li>
+              {% endfor %}
+            </ul>
+            {% endif %}
+          </div>
+          <div class="health-card">
+            <h3>Active locks <span class="muted small">· read-only</span></h3>
+            {% if data.locks.locks %}
+            <ul class="lock-list">
+              {% for lock in data.locks.locks %}
+              <li><strong>{{ lock.get('pair') }}</strong> — {{ lock.get('reason') or 'lock' }} <span class="muted small">until {{ lock.get('lock_end_time')|fmt_ts }}</span></li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <p class="empty-state">No active locks.</p>
+            {% endif %}
+          </div>
+        </div>
+        <div class="logs-grid">
+          <div class="log-card">
+            <h3>Logfile <span class="muted small">· {{ data.logfile.path }}</span></h3>
+            {% if data.logfile.error %}
+            <p class="flash flash-error">{{ data.logfile.error }}</p>
+            {% elif not data.logfile.exists %}
+            <p class="empty-state">No logfile found at {{ data.logfile.path }}.</p>
+            {% else %}
+            <p class="muted small">
+              <span class="pill pill-bad">{{ data.logfile.error_count }} ERROR</span>
+              <span class="pill pill-warn">{{ data.logfile.warning_count }} WARNING</span>
+              scanned tail{% if data.logfile.truncated %} (truncated to last 200 KB){% endif %}; newest first.
+            </p>
+            <div class="table-wrap log-wrap">
+              <table class="log-table responsive">
+                <thead><tr><th>Time</th><th>Level</th><th>Message</th></tr></thead>
+                <tbody>
+                  {% for entry in data.logfile.entries[:50] %}
+                  <tr class="level-{{ entry.level|lower }}">
+                    <td data-label="Time" class="nowrap">{{ entry.timestamp or '—' }}</td>
+                    <td data-label="Level">{{ entry.level }}</td>
+                    <td data-label="Message"><code>{{ entry.message }}</code></td>
+                  </tr>
+                  {% else %}
+                  <tr><td colspan="3" class="empty-state">Logfile is empty.</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% endif %}
+          </div>
+          <div class="log-card">
+            <h3>API logs <span class="muted small">· in-memory last 1000</span></h3>
+            {% if not data.api_logs.exists %}
+            <p class="empty-state">API log buffer unavailable.</p>
+            {% else %}
+            <p class="muted small">
+              <span class="pill pill-bad">{{ data.api_logs.error_count }} ERROR</span>
+              <span class="pill pill-warn">{{ data.api_logs.warning_count }} WARNING</span>
+              newest first.
+            </p>
+            <div class="table-wrap log-wrap">
+              <table class="log-table responsive">
+                <thead><tr><th>Time</th><th>Level</th><th>Message</th></tr></thead>
+                <tbody>
+                  {% for entry in data.api_logs.entries[:50] %}
+                  <tr class="level-{{ entry.level|lower }}">
+                    <td data-label="Time" class="nowrap">{{ entry.timestamp|fmt_ts }}</td>
+                    <td data-label="Level">{{ entry.level }}</td>
+                    <td data-label="Message"><code>{{ entry.message }}</code></td>
+                  </tr>
+                  {% else %}
+                  <tr><td colspan="3" class="empty-state">No API log lines.</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            {% endif %}
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside class="side-column" aria-label="Safe controls and interventions">
+      <section class="panel card controls-card" aria-labelledby="controls-title">
+        <div class="panel-head">
+          <h2 id="controls-title">Controls</h2>
+          <span class="muted small">allowlisted only</span>
+        </div>
+        <p class="muted small">Only start, pause, stop and per-trade force-exit exist. Every action requires confirmation and a reason, validates bot state server-side, and appends one row to <code>docs/interventions.md</code> after success.</p>
+
+        <form method="post" action="/actions/start" class="control-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="decision_filter" value="{{ decision_filter }}">
+          <h3>Start / Re-arm</h3>
+          <p class="control-effect">Enables new entries; the bot keeps managing open trades. Only allowed when stopped or paused.</p>
+          <label>Reason <input type="text" name="reason" maxlength="500" required placeholder="Why re-arm?"></label>
+          <label class="check"><input type="checkbox" name="confirm" value="yes" required> Confirm: I understand this arms the bot for new entries.</label>
+          <button type="submit" class="btn btn-primary" {% if data.state.state not in ['stopped', 'paused'] %}disabled{% endif %}>Start / Re-arm</button>
+        </form>
+
+        <form method="post" action="/actions/pause" class="control-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="decision_filter" value="{{ decision_filter }}">
+          <h3>Pause entries</h3>
+          <p class="control-effect">Blocks new entries; open trades keep being managed. Resets on restart. Only allowed while running.</p>
+          <label>Reason <input type="text" name="reason" maxlength="500" required placeholder="Why pause entries?"></label>
+          <label class="check"><input type="checkbox" name="confirm" value="yes" required> Confirm: I understand entries are blocked until re-armed.</label>
+          <button type="submit" class="btn" {% if data.state.state != 'running' %}disabled{% endif %}>Pause entries</button>
+        </form>
+
+        <form method="post" action="/actions/stop" class="control-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="decision_filter" value="{{ decision_filter }}">
+          <h3>Full stop</h3>
+          <p class="control-effect">Halts the loop; does <strong>not</strong> force-exit open positions. Unfilled orders are cancelled. A restart boots STOPPED.</p>
+          <label>Reason <input type="text" name="reason" maxlength="500" required placeholder="Why stop the bot?"></label>
+          <label class="check"><input type="checkbox" name="confirm" value="yes" required> Confirm: I understand the loop stops and does not close positions.</label>
+          <button type="submit" class="btn btn-danger" {% if data.state.state not in ['running', 'paused'] %}disabled{% endif %}>Full stop</button>
+        </form>
+
+        <p class="fine-print">No force-entry, trade deletion, open-order cancellation, config reload, or generic upstream proxy routes exist.</p>
+      </section>
+
+      <section class="panel card" aria-labelledby="interventions-title">
+        <div class="panel-head">
+          <h2 id="interventions-title">Recent interventions</h2>
+          <span class="muted small">docs/interventions.md</span>
+        </div>
+        {% if data.interventions %}
+        <ul class="intervention-list">
+          {% for row in data.interventions %}
+          <li>
+            <div class="intervention-head"><strong>{{ row.action }}</strong><span class="muted small">{{ row.date }}</span></div>
+            <p class="small">{{ row.reason }} · {{ row.bot_state }}</p>
+            <code class="small">{{ row.command }}</code>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="empty-state">No interventions logged yet.</p>
+        {% endif %}
+      </section>
+    </aside>
+  </div>
+
+  <footer class="footer">
+    <p>Dashboard bound to loopback (<code>127.0.0.1</code>); remote access only via Tailscale Serve HTTPS. Bot API credentials stay server-side and are never sent to the browser.</p>
+  </footer>
+</div>
+
+<dialog id="force-exit-dialog" class="dialog" aria-labelledby="force-exit-title">
+  <form method="post" action="/actions/force-exit" class="stack-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="decision_filter" value="{{ decision_filter }}">
+    <input type="hidden" name="tradeid" id="force-exit-tradeid" value="">
+    <h2 id="force-exit-title">Force-exit trade</h2>
+    <p id="force-exit-target" class="warning-text">Target trade unknown.</p>
+    <p class="control-effect">Sends a market force-exit for this single open trade only. Never accepts “all”; the bot must not be stopped.</p>
+    <label>Reason <input type="text" name="reason" maxlength="500" required placeholder="Why force-exit this trade?"></label>
+    <label class="check"><input type="checkbox" name="confirm" value="yes" required> Confirm: force-exit this trade now at market.</label>
+    <div class="dialog-actions">
+      <button type="submit" class="btn btn-danger">Force-exit trade</button>
+      <button type="button" class="btn" data-close-dialog>Cancel</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
