@@ -159,6 +159,21 @@ def test_correlate_decisions_links_trade_id_and_annotates_candle_time_lock():
     )
     assert before_lock[0]["blocked_by"] == "no trade recorded"
 
+    boundary_lock = [
+        {
+            "pair": "BTC/USDT",
+            "reason": "StoplossGuard",
+            "lock_time": "2026-12-20 12:00:00",
+            "lock_end_time": "2026-12-20 13:00:00",
+        }
+    ]
+    at_lock_end = correlate_decisions(
+        [record(action="ENTER", candle="2026-12-20T13:00:00Z")],
+        open_trades=[],
+        locks=boundary_lock,
+    )
+    assert at_lock_end[0]["blocked_by"] == "no trade recorded"
+
     historical_unmatched = correlate_decisions(
         [
             record(

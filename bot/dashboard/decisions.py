@@ -116,7 +116,7 @@ def _lock_active_at(lock: dict[str, Any], candle_start: Any) -> bool:
         end = parse_timestamp(lock.get("lock_end_timestamp"))
     if start is None or end is None:
         return False
-    return start <= when <= end
+    return start <= when < end
 
 
 def correlate_decisions(

@@ -262,6 +262,26 @@ def test_partial_source_failure_preserves_previous_snapshot_sections(tmp_path):
         assert down["state"]["bot_start_ts"] == partial["state"]["bot_start_ts"]
 
 
+def test_partial_first_refresh_is_not_published_as_last_known_snapshot(tmp_path):
+    app, _settings, bot = make_app(tmp_path)
+    bot.state = "running"
+    bot.failures["/api/v1/status"] = (502, {"error": "Error querying /api/v1/status: down"})
+    with TestClient(app, base_url="http://testserver") as client:
+        login(client)
+        first = client.get("/api/overview?refresh=1").json()
+        assert any(err["source"] == "status" for err in first["errors"])
+        assert first["reachable"] is True
+
+        bot.unreachable = True
+        down = client.get("/api/overview?refresh=1").json()
+        assert down["from_snapshot"] is False
+        assert down["snapshot_at"] is None
+        assert down["open_trades"] == []
+        html = client.get("/?refresh=1").text
+        assert "No open trades." in html
+        assert "in the last known snapshot" not in html
+
+
 def test_unreachable_bot_renders_error_and_last_known_snapshot(tmp_path):
     app, _settings, bot = make_app(tmp_path)
     bot.state = "running"

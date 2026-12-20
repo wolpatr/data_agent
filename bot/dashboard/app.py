@@ -523,9 +523,10 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
             ),
         }
         core["state"] = derived
-        snapshot_store["at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-        snapshot_store["core"] = copy.deepcopy(core)
-        snapshot_at = snapshot_store["at"]
+        if not (failed_sources - {"ping"}):
+            snapshot_store["at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+            snapshot_store["core"] = copy.deepcopy(core)
+            snapshot_at = snapshot_store["at"]
 
     # Local read-only views stay available even when the bot is unreachable.
     log_scan = scan_logfile(settings.bot_log)
