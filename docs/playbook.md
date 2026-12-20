@@ -2,7 +2,7 @@
 
 Spec: `.scratch/agent-v01-spec/spec.md` · Decisions: `.scratch/agent-v01-spec/map.md` · Strategy: `bot/user_data/strategies/EmaCrossBaseline.py`
 
-All commands run from the **repo root**. Dependencies are managed by **uv** (`pyproject.toml` + `uv.lock`): run `uv sync` once to build `.venv`, and run every Python command as `uv run <command>` inside the project.
+All commands run from the **repo root**. Dependencies are managed by **uv** (`pyproject.toml` + `uv.lock`): run `uv sync` once to build `.venv`, and run every Python command as `uv run <command>` inside the project. Production runs unattended on the cloud host under systemd with tailnet-only access (§9); the remaining commands in §§0–8 remain valid for development, backtests and gate review.
 
 ## 0. One-time setup
 
@@ -15,34 +15,37 @@ All commands run from the **repo root**. Dependencies are managed by **uv** (`py
 
 ## 1. Daily operation
 
-**Start** (from repo root):
+**Start / stop** (on the cloud host; units installed in §9.2):
 
-```
-uv run freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log
-```
-
-**Re-arm** (the bot boots `STOPPED` by design — human-in-the-loop; use `curl.exe`, not PowerShell's `curl` alias):
-
-```
-curl.exe -s -X POST http://127.0.0.1:8080/api/v1/start -u "username:password"
+```bash
+sudo systemctl start data-agent
+sudo systemctl stop data-agent
 ```
 
-**Dashboard**: open `http://127.0.0.1:8080` (freqUI).
+**Re-arm** (the bot boots `STOPPED` by design — human-in-the-loop; from a tailnet device using `$BASE` and credentials from §9.4):
 
-**Daily check (dev mode)** — a 5-second look: freqUI state = `running`, no new `ERROR` lines in `bot/bot.log`. The bot runs in dev mode with **no uptime investment** (decided in the integration-readiness grill): if the machine sleeps or the process dies, the loop just stops (kill-switch semantics) and you restart + re-arm manually. The gate clock honestly pauses during downtime — note any such gaps in the weekly review file.
+```bash
+curl -sS -X POST "$BASE/api/v1/start" -u "freqtrade:$FREQTRADE_PASS"
+```
 
-## 2. Control surface (localhost REST)
+**Dashboard**: open the Tailscale Serve URL (§9.3), or `http://127.0.0.1:8080` on the host (freqUI).
 
-| Action | Command (`curl.exe` — PowerShell's `curl` alias has no `-u`) | Effect |
+**Daily check** — a 5-second look: freqUI state = `running`, `systemctl is-active data-agent`, no new `ERROR` lines in `bot/bot.log`. The bot runs unattended on the cloud host under systemd (`Restart=always`, `RestartSec=15`); a crash or reboot brings it back `STOPPED`, so re-arm manually and log the action. The gate clock pauses while the bot is stopped or un-rearmed — note any such gaps in the weekly review file. Local development only: `uv run freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log` from the repo root behaves the same way (boots `STOPPED`).
+
+## 2. Control surface (REST API)
+
+All endpoints live on the REST API (bound to loopback `http://127.0.0.1:8080` on the host; use the tailnet `$BASE` and `-u` auth from §9.4 from another device).
+
+| Action | Endpoint | Effect |
 |---|---|---|
-| Pause entries (exits keep managed) | `POST /pause` | blocks new entries; resets on restart |
-| Full stop | `POST /stop` | halts loop; with `cancel_open_orders_on_exit` cancels unfilled orders |
-| Force-exit a trade | `POST /forceexit` | exits open trade immediately |
-| List/add/delete locks | `GET/POST/DELETE /locks` | manual entry-ban; persists in the DB |
+| Pause entries (exits keep managed) | `POST /api/v1/pause` | blocks new entries; resets on restart |
+| Full stop | `POST /api/v1/stop` | halts loop; with `cancel_open_orders_on_exit` cancels unfilled orders |
+| Force-exit a trade | `POST /api/v1/forceexit` | exits open trade immediately |
+| List/add/delete locks | `GET/POST/DELETE /api/v1/locks` | manual entry-ban; persists in the DB |
 
 Aliases: `/stopentry` ≡ `/stopbuy` ≡ `/pause`. There is **no** `/stopexit`.
 
-**External kill switch** = stop the process (`Ctrl+C`; SIGTERM takes the same shutdown path). Open positions are never force-exited on shutdown; they survive in the DB and are picked up after the next start + re-arm.
+**External kill switch** = stop the process (`sudo systemctl stop data-agent`, or `Ctrl+C` in a local dev run; SIGTERM takes the same shutdown path). Open positions are never force-exited on shutdown; they survive in the DB and are picked up after the next start + re-arm.
 
 **Graceful unwind** (freqtrade docs pattern): `/pause` → let open trade close by signal/stoploss or `/forceexit` → `/stop`.
 
@@ -70,7 +73,7 @@ SQL against the dry-run DB (open in any SQLite tool; inspect table names with `S
 
 Dry-run ends (and v0.2 model work unlocks) only when **all** hold:
 
-1. ≥2 weeks in dry-run (dev mode: downtime gaps noted per week; a strict-continuous requirement, if ever disputed, applies only to a post-realism-upgrade run),
+1. ≥2 weeks in dry-run (downtime gaps — stopped or un-rearmed — noted per week; a strict-continuous requirement, if ever disputed, applies only to a post-realism-upgrade run),
 2. ≥30 closed trades,
 3. incident review clean: no unexplained restarts/crashes in the final week.
 
@@ -86,19 +89,19 @@ Record the gate verdict in `docs/interventions.md` with the numbers.
 
 ## 7. First-run smoke checklist
 
-- [ ] `install-ui` done, freqUI reachable on `127.0.0.1:8080` after start
+- [ ] `install-ui` done, freqUI reachable at the Tailscale Serve URL (§9.3) or on `127.0.0.1:8080` at the host after start
 - [ ] `download-data` populated `bot/user_data/data/bybit/` with feather files
 - [ ] `recursive-analysis` variance ≈ 0%
 - [ ] `trade` starts without configuration errors
 - [ ] `/ping` answers; `/start` re-arms; a golden-cross entry (or lock) eventually appears in freqUI
-- [ ] `Ctrl+C` kills cleanly; restart boots STOPPED; re-arm works
+- [ ] `sudo systemctl stop data-agent` (or `Ctrl+C` locally) kills cleanly; restart boots STOPPED; re-arm works
 
 ## 8. v0.2 cutover (post-gate — `bot/config-v02.json`)
 
 1. Record the v0.1 gate verdict in `docs/reviews/` and `docs/interventions.md`.
-2. Stop the v0.1 process; the dry-run DB stays as the historical record.
+2. Stop the v0.1 process (`sudo systemctl stop data-agent` on the cloud host); the dry-run DB stays as the historical record.
 3. Set `ALPHAVANTAGE_API_KEY` in the environment (news features need the archive; CryptoPanic `auth_token` optional later).
-4. Start v0.2: `uv run freqtrade trade --config bot/config-v02.json --config bot/config-private.json --logfile bot/bot-v02.log`, re-arm via REST as usual.
+4. Start v0.2: `uv run freqtrade trade --config bot/config-v02.json --config bot/config-private.json --logfile bot/bot-v02.log`, re-arm via REST as usual. On the cloud host, update `deploy/data-agent.service` to the v0.2 config/logfile, reinstall the units (§9.2) and restart the service instead of running the command locally.
 5. News self-archive grows under `bot/user_data/news/av/`; features only exist from archive start — expect the classifier to train without news signal depth for the first ~3 weeks (train_period_days 30 vs archive age); that gap is a known limitation, noted in the weekly reviews.
 6. The **same gate criteria re-apply to the v0.2 dry-run** (≥2 weeks, ≥30 trades, clean incident review) before any realism upgrade.
 7. Backtest validation command: `uv run freqtrade backtesting --config bot/config-v02.json --freqaimodel LightGBMClassifier --timerange <range> --enable-protections`.

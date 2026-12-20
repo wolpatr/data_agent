@@ -12,7 +12,7 @@ A **build-ready v0.2 spec**: multi-source, multi-pair crypto agent on the existi
 
 - **Session rules** (same solo map-only override as v0.1): one decision per session, top-first, unless the user names one; grilling + domain-modeling by default; research runs as subagents with findings under `research/` at repo root.
 - **Ground truth**: `MISSION.md`, `RESOURCES.md`, and `.scratch/agent-v01-spec/map.md` (the v0.1 decisions carry into here unchanged; this redraw was user-declared 2026-11-09 — "restart the plan, not the build").
-- **Harness status**: v0.1 dry-run LIVE since 2026-11-09 ~18:52Z (dev mode per `docs/playbook.md`; gate clock in `docs/reviews/weekly-0001.md`). Nothing in this map may touch the running bot before gate evidence.
+- **Harness status**: v0.1 dry-run LIVE since 2026-11-09 ~18:52Z (cloud-hosted systemd service per `docs/playbook.md` §9; gate clock in `docs/reviews/weekly-0001.md`). Nothing in this map may touch the running bot before gate evidence.
 - **Courseware**: Lesson 0002 ("reading the loop") parked by the destination redraw; sequencing decision deferred.
 - **User stance anchor**: "we need something robust, not vibes of an LLM" — every feature and knob earns its place in walk-forward evidence.
 
@@ -46,7 +46,7 @@ _(none — map complete, 2026-11-09. Build per `spec.md`; the TDD build ran in t
 - GDELT aggregate-tone features (free, but global-press, not per-coin).
 - Hyperopt of model hyperparameters; FreqAI identifier/DataPath persistence details.
 - Weekly-review learnings from the live gate feeding v0.2 (incident patterns, rail behavior).
-- VPS/unattended ops (supervisor, alerting) and the realism upgrade (Bybit demo wallet) — v0.1 fog carries over unchanged post-gate.
+- Alerting/offsite backup (supervisor, restart-on-crash, local backup, health check and Tailscale access are delivered in `docs/playbook.md` §9) and the realism upgrade (Bybit demo wallet) remain post-gate.
 - Signup-time verifications (`research/venue-ireland.md` checklist) — unchanged.
 
 ## Out of scope
