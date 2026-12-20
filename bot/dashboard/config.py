@@ -28,14 +28,13 @@ def is_loopback_host(host: str) -> bool:
         return False
 
 
-def validate_bind_host(host: str, *, allow_non_loopback: bool = False) -> None:
+def validate_bind_host(host: str) -> None:
     if not host or not host.strip():
         raise ConfigError("bind host must not be empty")
-    if not is_loopback_host(host) and not allow_non_loopback:
+    if not is_loopback_host(host):
         raise ConfigError(
             f"refusing to bind dashboard to non-loopback host {host!r}; "
-            "use 127.0.0.1 and expose it only through Tailscale Serve "
-            "(or pass --allow-non-loopback deliberately)"
+            "use 127.0.0.1 and expose it only through Tailscale Serve"
         )
 
 
@@ -52,8 +51,7 @@ class Settings:
     experiments_dir: Path | None = None
     experiments_db: Path | None = None
     stale_after_seconds: int = 300
-    cookie_secure: bool | None = None
-    allow_non_loopback: bool = False
+    force_secure_cookies: bool = False
     username: str = ""
     password: str = ""
     session_secret: str = ""
@@ -100,11 +98,10 @@ def load_settings(
     experiments_dir: str | Path | None = None,
     experiments_db: str | Path | None = None,
     stale_after_seconds: int = 300,
-    cookie_secure: bool | None = None,
-    allow_non_loopback: bool = False,
+    force_secure_cookies: bool = False,
 ) -> Settings:
     root = Path(repo_root or Path.cwd()).resolve()
-    validate_bind_host(host, allow_non_loopback=allow_non_loopback)
+    validate_bind_host(host)
     settings = Settings(
         repo_root=root,
         host=host,
@@ -117,8 +114,7 @@ def load_settings(
         experiments_dir=experiments_dir,
         experiments_db=experiments_db,
         stale_after_seconds=stale_after_seconds,
-        cookie_secure=cookie_secure,
-        allow_non_loopback=allow_non_loopback,
+        force_secure_cookies=force_secure_cookies,
     )
     _load_credentials(settings)
     return settings

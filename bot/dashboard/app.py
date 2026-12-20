@@ -274,8 +274,6 @@ def _empty_core() -> dict[str, Any]:
         "open_trades": [],
         "closed_trades": [],
         "profit": {},
-        "stats": {},
-        "performance": {},
         "balance": {},
         "locks": {"lock_count": 0, "locks": []},
         "whitelist": {"whitelist": [], "length": 0, "method": []},
@@ -416,8 +414,6 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
             ("status", client.status()),
             ("trades", client.trades(limit=100, order_by_id=False)),
             ("profit", client.profit()),
-            ("stats", client.stats()),
-            ("performance", client.performance()),
             ("balance", client.balance()),
             ("locks", client.locks()),
             ("whitelist", client.whitelist()),
@@ -463,10 +459,6 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
         closed_trades = _retained("trades", "closed_trades", closed_trades)
         profit = values.get("profit") if isinstance(values.get("profit"), dict) else {}
         profit = _retained("profit", "profit", profit)
-        stats = values.get("stats") if isinstance(values.get("stats"), dict) else {}
-        stats = _retained("stats", "stats", stats)
-        performance = values.get("performance") if isinstance(values.get("performance"), dict) else {}
-        performance = _retained("performance", "performance", performance)
         balance = values.get("balance") if isinstance(values.get("balance"), dict) else {}
         balance = _retained("balance", "balance", balance)
         locks = _normalize_locks(values.get("locks"))
@@ -515,8 +507,6 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
             "open_trades": open_trades,
             "closed_trades": closed_trades,
             "profit": profit,
-            "stats": stats,
-            "performance": performance,
             "balance": balance,
             "locks": locks,
             "whitelist": whitelist,
@@ -546,8 +536,6 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
         open_trades=core.get("open_trades", []),
         closed_trades=core.get("closed_trades", []),
         locks=core.get("locks", {}).get("locks", []) if isinstance(core.get("locks"), dict) else [],
-        state=derived.get("state") if not from_snapshot else derived.get("last_known_state"),
-        max_open_trades=core.get("config", {}).get("max_open_trades"),
     )
     experiments = load_experiments(settings.experiments_dir, settings.experiments_db)
     interventions = read_interventions(settings.interventions, limit=20)
@@ -759,7 +747,7 @@ def create_app(
         response = templates.TemplateResponse(
             request, "login.html", {"csrf_token": token, "error": None}, status_code=200
         )
-        secure = secure_cookies_for_request(request, settings.cookie_secure)
+        secure = secure_cookies_for_request(request, settings.force_secure_cookies)
         response.set_cookie(
             LOGIN_CSRF_COOKIE,
             token,
@@ -793,7 +781,7 @@ def create_app(
                 {"csrf_token": fresh, "error": "Invalid username or password."},
                 status_code=401,
             )
-            secure = secure_cookies_for_request(request, settings.cookie_secure)
+            secure = secure_cookies_for_request(request, settings.force_secure_cookies)
             response.set_cookie(
                 LOGIN_CSRF_COOKIE,
                 fresh,
@@ -806,7 +794,7 @@ def create_app(
             return response
         session_token = create_session(username, settings.session_secret)
         response = RedirectResponse("/", status_code=303)
-        secure = secure_cookies_for_request(request, settings.cookie_secure)
+        secure = secure_cookies_for_request(request, settings.force_secure_cookies)
         set_session_cookie(response, session_token, secure=secure)
         response.delete_cookie(LOGIN_CSRF_COOKIE, path="/login", secure=secure, httponly=True, samesite="strict")
         return response
@@ -820,7 +808,7 @@ def create_app(
         response = RedirectResponse("/login", status_code=303)
         clear_session_cookie(
             response,
-            secure=secure_cookies_for_request(request, settings.cookie_secure),
+            secure=secure_cookies_for_request(request, settings.force_secure_cookies),
         )
         return response
 

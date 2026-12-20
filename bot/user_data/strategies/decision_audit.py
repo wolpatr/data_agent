@@ -13,9 +13,10 @@ import json
 import logging
 import math
 import os
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
+
+from jsonl_util import iter_reverse_lines
 
 SCHEMA_VERSION = 1
 _WRITE_RUNMODES = {"dry_run", "live"}
@@ -36,24 +37,6 @@ def _remember_key(key: tuple[str, str, str, str]) -> None:
         _recent_keys.pop(next(iter(_recent_keys)))
 
 
-def _iter_reverse_lines(path: Path, block_size: int = 65536) -> Iterator[str]:
-    with path.open("rb") as handle:
-        handle.seek(0, os.SEEK_END)
-        position = handle.tell()
-        remainder = b""
-        while position > 0:
-            read_size = min(block_size, position)
-            position -= read_size
-            handle.seek(position)
-            chunk = handle.read(read_size) + remainder
-            lines = chunk.split(b"\n")
-            remainder = lines[0]
-            for raw in reversed(lines[1:]):
-                yield raw.decode("utf-8", errors="replace")
-        if remainder:
-            yield remainder.decode("utf-8", errors="replace")
-
-
 def _existing_on_disk(audit_dir: Path, key: tuple[str, str, str, str]) -> bool:
     strategy, runmode, pair, candle_start = key
     try:
@@ -63,7 +46,7 @@ def _existing_on_disk(audit_dir: Path, key: tuple[str, str, str, str]) -> bool:
     for path in files:
         saw_older = False
         try:
-            for line in _iter_reverse_lines(path):
+            for line in iter_reverse_lines(path):
                 stripped = line.strip()
                 if not stripped:
                     continue
@@ -449,8 +432,15 @@ def record_decision(
         audit_dir.mkdir(parents=True, exist_ok=True)
         day = (record.get("ts_utc") or "")[:10] or dt.datetime.now(dt.UTC).strftime("%Y-%m-%d")
         path = audit_dir / f"decisions-{day}.jsonl"
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(record, separators=(",", ":"), default=str) + "\n")
+        payload = (json.dumps(record, separators=(",", ":"), default=str) + "\n").encode("utf-8")
+        with path.open("ab+") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            if size > 0:
+                handle.seek(size - 1)
+                if handle.read(1) != b"\n":
+                    handle.write(b"\n")
+            handle.write(payload)
         _remember_key(key)
         return record
     except Exception:  # never interrupt trading on audit I/O errors

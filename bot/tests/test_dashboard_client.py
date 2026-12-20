@@ -149,6 +149,11 @@ def test_forbidden_endpoints_are_rejected_and_not_implemented():
         ("DELETE", "/api/v1/trades/1/open-order"),
         ("POST", "/api/v1/reload_config"),
         ("GET", "/api/v1/strategy/../forceenter"),
+        ("GET", "/api/v1/version"),
+        ("GET", "/api/v1/sysinfo"),
+        ("GET", "/api/v1/stats"),
+        ("GET", "/api/v1/performance"),
+        ("GET", "/api/v1/count"),
         ("GET", "/something/else"),
     ]
     for method, path in forbidden:
@@ -172,6 +177,11 @@ def test_forbidden_endpoints_are_rejected_and_not_implemented():
             assert not hasattr(client, "delete_trade")
             assert not hasattr(client, "reload_config")
             assert not hasattr(client, "cancel_open_order")
+            assert not hasattr(client, "version")
+            assert not hasattr(client, "sysinfo")
+            assert not hasattr(client, "stats")
+            assert not hasattr(client, "performance")
+            assert not hasattr(client, "count")
         finally:
             await client.aclose()
 

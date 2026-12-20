@@ -102,16 +102,23 @@ def test_correlate_decisions_matches_execution_at_or_after_candle_close():
     assert correlate_decisions([enter], open_trades=[next_candle])[0]["trade_id"] is None
 
 
-def test_correlate_decisions_links_trade_id_and_annotates_blockers():
+def test_correlate_decisions_links_trade_id_and_annotates_candle_time_lock():
     open_trade = {
         "trade_id": 11,
         "pair": "BTC/USDT",
         "strategy": "EmaCrossBaseline",
         "open_date": "2026-12-20 14:00:05",
     }
-    locked = [{"pair": "BTC/USDT", "reason": "StoplossGuard", "lock_end_time": "2026-12-21 00:00:00"}]
+    locked = [
+        {
+            "pair": "BTC/USDT",
+            "reason": "StoplossGuard",
+            "lock_time": "2026-12-20 12:00:00",
+            "lock_end_time": "2026-12-21 00:00:00",
+        }
+    ]
     enter_record = record(action="ENTER", candle="2026-12-20T13:00:00Z")
-    linked = correlate_decisions([enter_record], open_trades=[open_trade], state="running", max_open_trades=1)
+    linked = correlate_decisions([enter_record], open_trades=[open_trade])
     assert linked[0]["trade_id"] == "11"
     assert linked[0]["blocked_by"] is None
 
@@ -119,19 +126,40 @@ def test_correlate_decisions_links_trade_id_and_annotates_blockers():
         [record(action="ENTER", candle="2026-12-20T13:00:00Z")],
         open_trades=[],
         locks=locked,
-        state="running",
-        max_open_trades=1,
     )
     assert blocked_lock[0]["blocked_by"] == "lock: StoplossGuard"
 
-    blocked_state = correlate_decisions(
+    later_lock = [
+        {
+            "pair": "BTC/USDT",
+            "reason": "StoplossGuard",
+            "lock_time": "2026-12-20 14:00:05",
+            "lock_end_time": "2026-12-21 00:00:00",
+        }
+    ]
+    after_candle = correlate_decisions(
         [record(action="ENTER", candle="2026-12-20T13:00:00Z")],
         open_trades=[],
-        state="paused",
+        locks=later_lock,
     )
-    assert blocked_state[0]["blocked_by"] == "bot paused"
+    assert after_candle[0]["blocked_by"] == "no trade recorded"
 
-    blocked_capacity = correlate_decisions(
+    expired_lock = [
+        {
+            "pair": "BTC/USDT",
+            "reason": "StoplossGuard",
+            "lock_time": "2026-12-20 10:00:00",
+            "lock_end_time": "2026-12-20 12:59:59",
+        }
+    ]
+    before_lock = correlate_decisions(
+        [record(action="ENTER", candle="2026-12-20T13:00:00Z")],
+        open_trades=[],
+        locks=expired_lock,
+    )
+    assert before_lock[0]["blocked_by"] == "no trade recorded"
+
+    historical_unmatched = correlate_decisions(
         [
             record(
                 action="ENTER",
@@ -140,16 +168,12 @@ def test_correlate_decisions_links_trade_id_and_annotates_blockers():
             )
         ],
         open_trades=[open_trade],
-        state="running",
-        max_open_trades=1,
     )
-    assert blocked_capacity[0]["blocked_by"] == "max_open_trades full"
+    assert historical_unmatched[0]["blocked_by"] == "no trade recorded"
 
     no_trade = correlate_decisions(
         [record(action="ENTER", candle="2026-12-20T13:00:00Z")],
         open_trades=[],
-        state="running",
-        max_open_trades=3,
     )
     assert no_trade[0]["blocked_by"] == "no trade recorded"
 
@@ -160,17 +184,11 @@ def test_correlate_decisions_links_trade_id_and_annotates_blockers():
         "strategy": "EmaCrossBaseline",
         "close_date": "2026-12-20 14:00:05",
     }
-    exit_linked = correlate_decisions([exit_record], closed_trades=[closed_trade], state="running")
+    exit_linked = correlate_decisions([exit_record], closed_trades=[closed_trade])
     assert exit_linked[0]["trade_id"] == "12"
     assert exit_linked[0]["blocked_by"] is None
     # Original input record was not mutated.
     assert "trade_id" not in enter_record
-
-
-def test_correlate_decisions_treats_negative_capacity_as_unlimited():
-    enter = record(action="ENTER", candle="2026-12-20T13:00:00Z")
-    result = correlate_decisions([enter], open_trades=[], state="running", max_open_trades=-1)
-    assert result[0]["blocked_by"] == "no trade recorded"
 
 
 def test_correlate_decisions_does_not_link_hold_to_stoploss_close():
@@ -181,7 +199,7 @@ def test_correlate_decisions_does_not_link_hold_to_stoploss_close():
         "strategy": "EmaCrossBaseline",
         "close_date": "2026-12-20 14:00:05",
     }
-    linked = correlate_decisions([hold_record], closed_trades=[stoploss_closed], state="running")
+    linked = correlate_decisions([hold_record], closed_trades=[stoploss_closed])
     assert linked[0]["trade_id"] is None
     assert linked[0]["blocked_by"] is None
 

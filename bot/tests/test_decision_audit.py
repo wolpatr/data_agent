@@ -158,6 +158,37 @@ def test_record_decision_writes_only_in_dry_run_and_live(tmp_path):
             assert files == []
 
 
+def test_record_decision_repairs_missing_trailing_newline_before_append(tmp_path):
+    reset_dedupe()
+    config = {"user_data_dir": str(tmp_path / "user"), "runmode": "dry_run"}
+    audit_dir = tmp_path / "user" / "audit"
+    first = record_decision(
+        config,
+        pd.DataFrame([ema_row()]),
+        {"pair": "BTC/USDT"},
+        strategy_name="EmaCrossBaseline",
+    )
+    assert first is not None
+    path = next(audit_dir.glob("decisions-*.jsonl"))
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write('{"partial":')
+
+    reset_dedupe()
+    next_frame = pd.DataFrame([ema_row(date=pd.Timestamp("2026-12-20 14:00:00", tz="UTC"))])
+    second = record_decision(
+        config,
+        next_frame,
+        {"pair": "BTC/USDT"},
+        strategy_name="EmaCrossBaseline",
+    )
+    assert second is not None
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 3
+    assert json.loads(lines[0])["candle_start"] == "2026-12-20T13:00:00Z"
+    assert lines[1] == '{"partial":'
+    assert json.loads(lines[2])["candle_start"] == "2026-12-20T14:00:00Z"
+
+
 def test_record_decision_dedupes_same_candle_and_swallows_io_errors(tmp_path):
     reset_dedupe()
     config = {"user_data_dir": str(tmp_path / "user"), "runmode": "dry_run"}

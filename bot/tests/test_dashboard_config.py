@@ -97,7 +97,7 @@ def test_missing_private_config_without_env_is_refused(tmp_path):
         load_settings(repo_root=tmp_path, private_config=tmp_path / "nope.json")
 
 
-def test_bind_guard_defaults_to_loopback_and_requires_explicit_override():
+def test_bind_guard_allows_only_loopback():
     assert is_loopback_host("127.0.0.1")
     assert is_loopback_host("localhost")
     assert is_loopback_host("::1")
@@ -105,21 +105,25 @@ def test_bind_guard_defaults_to_loopback_and_requires_explicit_override():
     assert not is_loopback_host("192.168.1.5")
 
     validate_bind_host("127.0.0.1")
+    validate_bind_host("localhost")
+    validate_bind_host("::1")
     for host in ("0.0.0.0", "::", "192.168.1.5", "example.com"):
         with pytest.raises(ConfigError):
             validate_bind_host(host)
-        validate_bind_host(host, allow_non_loopback=True)
 
 
-def test_load_settings_rejects_non_loopback_without_override(tmp_path):
+def test_load_settings_rejects_non_loopback(tmp_path):
     private = tmp_path / "private.json"
     write_private(private)
     with pytest.raises(ConfigError):
         load_settings(repo_root=tmp_path, host="0.0.0.0", private_config=private)
-    settings = load_settings(
-        repo_root=tmp_path,
-        host="0.0.0.0",
-        private_config=private,
-        allow_non_loopback=True,
-    )
-    assert settings.host == "0.0.0.0"
+
+
+def test_cli_removes_non_loopback_and_insecure_cookie_overrides():
+    from bot.dashboard.__main__ import build_parser
+
+    parser = build_parser()
+    for flag in ("--allow-non-loopback", "--insecure-cookies"):
+        with pytest.raises(SystemExit):
+            parser.parse_args([flag])
+    assert parser.parse_args(["--secure-cookies"]).secure_cookies is True

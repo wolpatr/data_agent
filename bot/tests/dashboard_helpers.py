@@ -201,10 +201,6 @@ class MockBot:
                 },
                 request=request,
             )
-        if path == "/api/v1/stats":
-            return httpx.Response(200, json={}, request=request)
-        if path == "/api/v1/performance":
-            return httpx.Response(200, json={}, request=request)
         if path == "/api/v1/balance":
             return httpx.Response(
                 200,
@@ -225,18 +221,6 @@ class MockBot:
             return httpx.Response(
                 200,
                 json={"whitelist": ["BTC/USDT"], "length": 1, "method": ["StaticPairList"]},
-                request=request,
-            )
-        if path == "/api/v1/count":
-            if self.state == "stopped":
-                return httpx.Response(
-                    502,
-                    json={"error": "Error querying /api/v1/count: trader is not running"},
-                    request=request,
-                )
-            return httpx.Response(
-                200,
-                json={"current": len(self.open_trades), "max": 1, "total_stake": 250.0},
                 request=request,
             )
         if path.startswith("/api/v1/strategy/"):

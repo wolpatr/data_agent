@@ -44,7 +44,7 @@ uv run python -m bot.dashboard --host 127.0.0.1 --port 8081 --private-config bot
 
 For the v0.2 bot use `--bot-log bot/bot-v02.log` (and point `--bot-api-url` at its API if different). Optional flags: `--interventions docs/interventions.md`, `--decisions-dir bot/user_data/audit`, `--experiments-dir docs/experiments`, `--experiments-db <read-only sqlite ledger>`, `--stale-after 300`. Open `http://127.0.0.1:8081` and sign in with the private config `api_server` credentials. For a temporary/local test run, copy `bot/config-private.example.json` to a temp path and give it a strong throwaway password/secret; never commit it. Runtime databases (`.sqlite*`), logs, `.venv`, private config and the audit directory (`bot/user_data/audit/`) are gitignored.
 
-**Keep both services loopback-only.** The dashboard defaults to `127.0.0.1:8081` and refuses non-loopback binds unless `--allow-non-loopback` is passed deliberately. Do not change freqtrade's `api_server.listen_ip_address` from `127.0.0.1` or expose 8080/8081 on the public interface.
+**Keep both services loopback-only.** The dashboard defaults to `127.0.0.1:8081` and refuses non-loopback binds. Do not change freqtrade's `api_server.listen_ip_address` from `127.0.0.1` or expose 8080/8081 on the public interface.
 
 **Remote access only through Tailscale Serve** (HTTPS inside the tailnet; never Tailscale Funnel / public internet). Use port 8443 because port 443 is already bound by the existing Caddy container on the target host:
 

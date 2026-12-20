@@ -16,15 +16,10 @@ _ALLOWED_EXACT: set[tuple[str, str]] = {
     ("GET", "/api/v1/ping"),
     ("GET", "/api/v1/show_config"),
     ("GET", "/api/v1/health"),
-    ("GET", "/api/v1/version"),
-    ("GET", "/api/v1/sysinfo"),
     ("GET", "/api/v1/status"),
     ("GET", "/api/v1/trades"),
     ("GET", "/api/v1/profit"),
-    ("GET", "/api/v1/stats"),
-    ("GET", "/api/v1/performance"),
     ("GET", "/api/v1/balance"),
-    ("GET", "/api/v1/count"),
     ("GET", "/api/v1/locks"),
     ("GET", "/api/v1/whitelist"),
     ("GET", "/api/v1/logs"),
@@ -138,12 +133,6 @@ class FreqtradeClient:
     async def health(self) -> dict[str, Any]:
         return await self._request("GET", "/api/v1/health")
 
-    async def version(self) -> dict[str, Any]:
-        return await self._request("GET", "/api/v1/version")
-
-    async def sysinfo(self) -> dict[str, Any]:
-        return await self._request("GET", "/api/v1/sysinfo")
-
     async def strategy(self, name: str) -> dict[str, Any]:
         if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_]+", name):
             raise ForbiddenEndpointError(f"invalid strategy name: {name!r}")
@@ -167,17 +156,8 @@ class FreqtradeClient:
     async def profit(self) -> dict[str, Any]:
         return await self._request("GET", "/api/v1/profit")
 
-    async def stats(self) -> dict[str, Any]:
-        return await self._request("GET", "/api/v1/stats")
-
-    async def performance(self) -> dict[str, Any]:
-        return await self._request("GET", "/api/v1/performance")
-
     async def balance(self) -> dict[str, Any]:
         return await self._request("GET", "/api/v1/balance")
-
-    async def count(self) -> dict[str, Any]:
-        return await self._request("GET", "/api/v1/count")
 
     async def locks(self) -> dict[str, Any]:
         return await self._request("GET", "/api/v1/locks")

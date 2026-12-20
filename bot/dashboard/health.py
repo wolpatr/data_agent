@@ -90,8 +90,6 @@ def derive_state(
             "uptime_seconds": None,
         }
     state = normalize_state(show_config.get("state"))
-    if state not in {"running", "paused", "stopped"}:
-        state = "stopped"
     health = health if isinstance(health, dict) else {}
     last_process = parse_timestamp(health.get("last_process_ts"))
     bot_start = parse_timestamp(health.get("bot_start_ts"))

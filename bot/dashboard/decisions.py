@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 import math
-import os
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from bot.user_data.strategies.jsonl_util import iter_reverse_lines
 
 from .health import parse_timestamp
 
@@ -32,24 +32,6 @@ def _sort_stamp(record: dict[str, Any]) -> float:
     return parsed.timestamp() if parsed else 0.0
 
 
-def _iter_reverse_lines(path: Path, block_size: int = 65536) -> Iterator[str]:
-    with path.open("rb") as handle:
-        handle.seek(0, os.SEEK_END)
-        position = handle.tell()
-        remainder = b""
-        while position > 0:
-            read_size = min(block_size, position)
-            position -= read_size
-            handle.seek(position)
-            chunk = handle.read(read_size) + remainder
-            lines = chunk.split(b"\n")
-            remainder = lines[0]
-            for raw in reversed(lines[1:]):
-                yield raw.decode("utf-8", errors="replace")
-        if remainder:
-            yield remainder.decode("utf-8", errors="replace")
-
-
 def load_decisions(directory: str | Path | None, *, limit: int = 200) -> DecisionFeed:
     """Read decision JSONL files, skip malformed lines, dedupe and sort newest-first."""
     if directory is None:
@@ -65,7 +47,7 @@ def load_decisions(directory: str | Path | None, *, limit: int = 200) -> Decisio
     done = False
     for path in reversed(files):
         try:
-            for line in _iter_reverse_lines(path):
+            for line in iter_reverse_lines(path):
                 stripped = line.strip()
                 if not stripped:
                     continue
@@ -123,13 +105,18 @@ def _within_window(stamp: Any, candle_start: Any, candle_close: Any) -> bool:
 
 
 def _lock_active_at(lock: dict[str, Any], candle_start: Any) -> bool:
-    end = parse_timestamp(lock.get("lock_end_time"))
     when = parse_timestamp(candle_start)
-    if end is None:
-        return True
     if when is None:
-        return True
-    return end >= when
+        return False
+    start = parse_timestamp(lock.get("lock_time"))
+    if start is None:
+        start = parse_timestamp(lock.get("lock_timestamp"))
+    end = parse_timestamp(lock.get("lock_end_time"))
+    if end is None:
+        end = parse_timestamp(lock.get("lock_end_timestamp"))
+    if start is None or end is None:
+        return False
+    return start <= when <= end
 
 
 def correlate_decisions(
@@ -138,17 +125,11 @@ def correlate_decisions(
     open_trades: list[dict[str, Any]] | None = None,
     closed_trades: list[dict[str, Any]] | None = None,
     locks: list[dict[str, Any]] | None = None,
-    state: str | None = None,
-    max_open_trades: float | None = None,
 ) -> list[dict[str, Any]]:
-    """Annotate decisions with linked trade id or likely blocker (lock/state/capacity)."""
+    """Annotate decisions with linked trade id or candle-time lock blocker."""
     open_trades = [t for t in (open_trades or []) if isinstance(t, dict)]
     trades = open_trades + [t for t in (closed_trades or []) if isinstance(t, dict)]
     locks = [lock for lock in (locks or []) if isinstance(lock, dict)]
-    try:
-        capacity = float(max_open_trades) if max_open_trades is not None else None
-    except (TypeError, ValueError):
-        capacity = None
 
     annotated: list[dict[str, Any]] = []
     for original in records:
@@ -172,23 +153,13 @@ def correlate_decisions(
         record["trade_id"] = matched_id
         blocker = None
         if action == "ENTER" and matched_id is None:
-            if str(state or "").lower() in {"paused", "stopped"}:
-                blocker = f"bot {state}"
-            else:
-                for lock in locks:
-                    if lock.get("pair") in (pair, "*", None) and _lock_active_at(lock, candle_start):
-                        reason = lock.get("reason") or "active lock"
-                        blocker = f"lock: {reason}"
-                        break
-                if (
-                    blocker is None
-                    and capacity is not None
-                    and capacity >= 0
-                    and len(open_trades) >= capacity
-                ):
-                    blocker = "max_open_trades full"
-                if blocker is None:
-                    blocker = "no trade recorded"
+            for lock in locks:
+                if lock.get("pair") in (pair, "*", None) and _lock_active_at(lock, candle_start):
+                    reason = lock.get("reason") or "active lock"
+                    blocker = f"lock: {reason}"
+                    break
+            if blocker is None:
+                blocker = "no trade recorded"
         record["blocked_by"] = blocker
         annotated.append(record)
     return annotated

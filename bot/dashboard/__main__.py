@@ -45,21 +45,10 @@ def build_parser() -> argparse.ArgumentParser:
         default=300,
         help="seconds without a bot loop before RUNNING is flagged stale (default: 300)",
     )
-    cookie_group = parser.add_mutually_exclusive_group()
-    cookie_group.add_argument(
+    parser.add_argument(
         "--secure-cookies",
         action="store_true",
         help="always mark the session cookie Secure (HTTPS/Tailscale Serve)",
-    )
-    cookie_group.add_argument(
-        "--insecure-cookies",
-        action="store_true",
-        help="never mark the session cookie Secure (local HTTP dev overrides auto-detect)",
-    )
-    parser.add_argument(
-        "--allow-non-loopback",
-        action="store_true",
-        help="explicitly allow a non-loopback bind (defense-in-depth override)",
     )
     return parser
 
@@ -67,11 +56,6 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = build_parser().parse_args(argv)
-    cookie_secure: bool | None = None
-    if args.secure_cookies:
-        cookie_secure = True
-    elif args.insecure_cookies:
-        cookie_secure = False
     try:
         settings = load_settings(
             repo_root=args.repo_root,
@@ -85,8 +69,7 @@ def main(argv: list[str] | None = None) -> int:
             experiments_dir=args.experiments_dir,
             experiments_db=args.experiments_db,
             stale_after_seconds=args.stale_after,
-            cookie_secure=cookie_secure,
-            allow_non_loopback=args.allow_non_loopback,
+            force_secure_cookies=args.secure_cookies,
         )
     except ConfigError as exc:
         logging.getLogger(__name__).error("%s", exc)

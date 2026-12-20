@@ -61,6 +61,13 @@ def test_derive_state_handles_stopped_nulls_fresh_stale_and_unreachable():
     assert missing_health["stale"] is True
     assert "last_process" in missing_health["stale_warning"]
 
+    unknown = derive_state({"state": "reload_config"}, {}, now=now, stale_after_seconds=300)
+    assert unknown["state"] == "unknown"
+    assert unknown["label"] == "UNKNOWN"
+    assert unknown["stale"] is False
+    assert unknown["stale_warning"] is None
+    assert unknown["uptime_seconds"] is None
+
     unreachable = derive_state(None, None, now=now)
     assert unreachable["state"] == "unreachable"
     assert unreachable["label"] == "UNREACHABLE"
@@ -310,6 +317,7 @@ def test_dashboard_starts_and_stays_usable_when_bot_unreachable(tmp_path):
         assert "UNREACHABLE" in html
         assert "Bot unreachable" in html
         assert "No open trades" in html
+        assert "in the last known snapshot" not in html
         assert "No experiment runs yet" in html
         assert "Strategy information unavailable" in html
         assert "DRY-RUN" not in html
@@ -319,24 +327,50 @@ def test_dashboard_starts_and_stays_usable_when_bot_unreachable(tmp_path):
         assert payload["config"]["dry_run"] is False
 
 
+def test_unreachable_empty_snapshot_qualifies_last_known_only_with_snapshot(tmp_path):
+    app, _settings, bot = make_app(tmp_path)
+    bot.state = "running"
+    bot.open_trades = []
+    with TestClient(app, base_url="http://testserver") as client:
+        login(client)
+        assert "in the last known snapshot" not in client.get("/?refresh=1").text
+        bot.unreachable = True
+        html = client.get("/?refresh=1").text
+        assert "No open trades in the last known snapshot." in html
+
+
+def test_unknown_bot_state_is_not_rendered_as_stopped(tmp_path):
+    app, _settings, bot = make_app(tmp_path)
+    bot.state = "reload_config"
+    with TestClient(app, base_url="http://testserver") as client:
+        login(client)
+        html = client.get("/").text
+        assert 'data-state="unknown"' in html
+        assert "state-pill state-unknown" in html
+        assert "state-pill state-stopped" not in html
+        payload = client.get("/api/overview?refresh=1").json()
+        assert payload["state"]["state"] == "unknown"
+        assert payload["state"]["label"] == "UNKNOWN"
+
+
 def test_upstream_502_json_is_shown_without_blanking_page(tmp_path):
     app, _settings, bot = make_app(tmp_path)
     bot.state = "running"
-    bot.failures["/api/v1/stats"] = (
+    bot.failures["/api/v1/profit"] = (
         502,
-        {"error": "Error querying /api/v1/stats: stats backend down"},
+        {"error": "Error querying /api/v1/profit: profit backend down"},
     )
     with TestClient(app, base_url="http://testserver") as client:
         login(client)
         response = client.get("/")
         assert response.status_code == 200
         html = response.text
-        assert "Error querying /api/v1/stats: stats backend down" in html
+        assert "Error querying /api/v1/profit: profit backend down" in html
         assert "BTC/USDT" in html
         api = client.get("/api/overview")
         assert api.status_code == 200
         payload = api.json()
-        assert any("stats backend down" in err["message"] for err in payload["errors"])
+        assert any("profit backend down" in err["message"] for err in payload["errors"])
 
 
 def test_empty_database_renders_clear_empty_states(tmp_path):

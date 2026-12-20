@@ -133,9 +133,9 @@ def csrf_valid(form_token: Any, session: dict[str, Any] | None) -> bool:
     return hmac.compare_digest(str(form_token).encode("utf-8"), expected.encode("utf-8"))
 
 
-def secure_cookies_for_request(request: Request, configured: bool | None) -> bool:
-    if configured is not None:
-        return configured
+def secure_cookies_for_request(request: Request, force: bool = False) -> bool:
+    if force:
+        return True
     forwarded = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
     return request.url.scheme == "https" or forwarded == "https"
 
