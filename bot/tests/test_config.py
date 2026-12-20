@@ -69,6 +69,12 @@ def test_private_overlay_template_merges_and_validates():
 
 def test_real_private_config_is_ignored_by_git():
     repo = Path(__file__).resolve().parents[2]
-    for ignored_path in ("bot/config-private.json", "bot/tradesv3.dryrun.sqlite", "bot/user_data/data/"):
+    for ignored_path in (
+        "bot/config-private.json",
+        "bot/tradesv3.dryrun.sqlite",
+        "bot/tradesv3.dryrun.v02.sqlite",
+        "data/experiments.sqlite",
+        "bot/user_data/data/",
+    ):
         result = subprocess.run(["git", "check-ignore", ignored_path], check=False, cwd=repo, capture_output=True)
         assert result.returncode == 0, f"{ignored_path} is not git-ignored"

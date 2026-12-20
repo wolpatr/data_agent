@@ -20,7 +20,7 @@
     </div>
   </header>
 
-  <section id="status" data-state="{{ data.state.state }}" class="status-banner state-{{ data.state.state }}{% if data.state.stale %} is-stale{% endif %}{% if data.from_snapshot %} is-snapshot{% endif %}" aria-labelledby="status-heading">
+  <section id="status" data-state="{{ data.state.state }}" data-stale="{{ 'true' if data.state.stale else 'false' }}" data-stale-warning="{{ data.state.stale_warning or '' }}" data-reachable="{{ 'true' if data.reachable else 'false' }}" data-from-snapshot="{{ 'true' if data.from_snapshot else 'false' }}" data-error-message="{{ data.error_message or '' }}" data-error-kind="{{ data.error_kind or '' }}" class="status-banner state-{{ data.state.state }}{% if data.state.stale %} is-stale{% endif %}{% if data.from_snapshot %} is-snapshot{% endif %}" aria-labelledby="status-heading">
     <div class="status-main">
       <span id="state-pill" class="pill state-pill state-{{ data.state.state }}">{{ data.state.label }}</span>
       <span class="mode-badge mode-{{ data.mode_badge[0] }}">{{ data.mode_badge[1] }}</span>

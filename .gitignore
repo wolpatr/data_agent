@@ -3,7 +3,7 @@ __pycache__/
 .pytest_cache/
 .venv/
 bot/config-private.json
-bot/tradesv3.dryrun.sqlite*
+*.sqlite*
 bot/bot.log*
 bot/user_data/data/
 bot/user_data/news/

@@ -1,6 +1,7 @@
 import datetime as dt
 import json
 
+import httpx
 from dashboard_helpers import extract_csrf, login, make_app
 from fastapi.testclient import TestClient
 
@@ -225,6 +226,30 @@ def test_unreachable_bot_renders_error_and_last_known_snapshot(tmp_path):
         assert "Bot unreachable" in html
         assert "BTC/USDT" in html  # last known open trade snapshot remains readable
         assert "ema_exit" in html  # last known closed trades remain readable
+
+
+def test_ping_failure_does_not_mask_successful_show_config(tmp_path):
+    app, _settings, bot = make_app(tmp_path)
+    bot.state = "running"
+    bot.failures["/api/v1/ping"] = httpx.ConnectError("ping timed out")
+    with TestClient(app, base_url="http://testserver") as client:
+        login(client)
+        response = client.get("/")
+        assert response.status_code == 200
+        assert "RUNNING" in response.text
+        assert "UNREACHABLE" not in response.text
+        payload = client.get("/api/overview?refresh=1").json()
+        assert payload["reachable"] is True
+        assert payload["from_snapshot"] is False
+        assert payload["state"]["state"] == "running"
+        assert any(err["source"] == "ping" for err in payload["errors"])
+
+
+def test_login_rejects_oversized_declared_form_body(tmp_path):
+    app, _settings, _bot = make_app(tmp_path)
+    with TestClient(app, base_url="http://testserver") as client:
+        response = client.post("/login", content=b"x", headers={"Content-Length": "70000"})
+        assert response.status_code == 413
 
 
 def test_dashboard_starts_and_stays_usable_when_bot_unreachable(tmp_path):

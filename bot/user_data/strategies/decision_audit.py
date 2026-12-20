@@ -12,8 +12,9 @@ import datetime as dt
 import json
 import logging
 import math
+import os
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 SCHEMA_VERSION = 1
 _WRITE_RUNMODES = {"dry_run", "live"}
@@ -26,6 +27,69 @@ logger = logging.getLogger(__name__)
 def reset_dedupe() -> None:
     """Clear the in-process candle dedupe cache (tests/tools only)."""
     _recent_keys.clear()
+
+
+def _remember_key(key: tuple[str, str, str, str]) -> None:
+    _recent_keys[key] = None
+    while len(_recent_keys) > _MAX_DEDUPE_KEYS:
+        _recent_keys.pop(next(iter(_recent_keys)))
+
+
+def _iter_reverse_lines(path: Path, block_size: int = 65536) -> Iterator[str]:
+    with path.open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        position = handle.tell()
+        remainder = b""
+        while position > 0:
+            read_size = min(block_size, position)
+            position -= read_size
+            handle.seek(position)
+            chunk = handle.read(read_size) + remainder
+            lines = chunk.split(b"\n")
+            remainder = lines[0]
+            for raw in reversed(lines[1:]):
+                yield raw.decode("utf-8", errors="replace")
+        if remainder:
+            yield remainder.decode("utf-8", errors="replace")
+
+
+def _existing_on_disk(audit_dir: Path, key: tuple[str, str, str, str]) -> bool:
+    strategy, runmode, pair, candle_start = key
+    try:
+        files = sorted(audit_dir.glob("*.jsonl"), reverse=True)
+    except OSError:
+        return False
+    for path in files:
+        saw_older = False
+        try:
+            for line in _iter_reverse_lines(path):
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    record = json.loads(stripped)
+                except ValueError:
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                other_candle = str(record.get("candle_start") or "")
+                if not other_candle:
+                    continue
+                if other_candle < candle_start:
+                    saw_older = True
+                    break
+                if (
+                    other_candle == candle_start
+                    and str(record.get("strategy") or "") == strategy
+                    and str(record.get("runmode") or "") == runmode
+                    and str(record.get("pair") or "") == pair
+                ):
+                    return True
+        except OSError:
+            continue
+        if saw_older:
+            return False
+    return False
 
 
 def _clean(value: Any) -> Any:
@@ -193,8 +257,11 @@ def explain_ema_cross(row: Any, prev: Any = None) -> list[str]:
     fast_prev, slow_prev = _ema_prev(row, prev)
     volume = _row_num(row, "volume")
     enter_signal = _row_num(row, "enter_long") == 1
+    exit_signal = _row_num(row, "exit_long") == 1
     reasons: list[str] = []
-    if enter_signal:
+    if enter_signal and exit_signal:
+        reasons.append("no entry: suppressed while exit signal is active")
+    elif enter_signal:
         reasons.append("entry: golden cross (EMA12 crossed above EMA26) with volume > 0")
     elif fast is None or slow is None:
         reasons.append("no entry: EMA values unavailable")
@@ -220,13 +287,16 @@ def explain_freqai_gate(
     """Rule-level reasons for the v0.2 FreqAI classifier + EMA exit strategy."""
     reasons: list[str] = []
     enter_signal = _row_num(row, "enter_long") == 1
+    exit_signal = _row_num(row, "exit_long") == 1
     do_predict = _get(row, "do_predict")
     prediction = _clean(_get(row, "&-up_flat"))
     up_proba = _row_num(row, "up")
     volume = _row_num(row, "volume")
     threshold = float(entry_proba)
 
-    if enter_signal:
+    if enter_signal and exit_signal:
+        reasons.append("no entry: suppressed while exit signal is active")
+    elif enter_signal:
         if up_proba is not None:
             reasons.append(
                 f"entry: FreqAI prediction=up, up probability {up_proba:.3f} > {threshold:.2f}, "
@@ -288,7 +358,7 @@ def build_decision_record(
     exit_long = int(_row_num(row, "exit_long") or 0)
     enter_tag = _clean(_get(row, "enter_tag"))
     exit_tag = _clean(_get(row, "exit_tag"))
-    action = "ENTER" if enter_long == 1 else "EXIT" if exit_long == 1 else "HOLD"
+    action = "EXIT" if exit_long == 1 else "ENTER" if enter_long == 1 else "HOLD"
     if reasons is None:
         is_freqai = (
             strategy == "FreqaiEmaExit"
@@ -362,7 +432,9 @@ def record_decision(
         prev = dataframe.iloc[-2] if len(dataframe) > 1 else None
         candle_start = _iso_utc(_get(row, "date"))
         key = (str(strategy_name), runmode_value, str(pair), str(candle_start))
-        if key in _recent_keys:
+        audit_dir = Path(config.get("user_data_dir", "bot/user_data")) / "audit"
+        if key in _recent_keys or _existing_on_disk(audit_dir, key):
+            _remember_key(key)
             return None
         record = build_decision_record(
             row=row,
@@ -373,15 +445,12 @@ def record_decision(
             entry_proba=entry_proba,
             prev=prev,
         )
-        audit_dir = Path(config.get("user_data_dir", "bot/user_data")) / "audit"
         audit_dir.mkdir(parents=True, exist_ok=True)
         day = (record.get("ts_utc") or "")[:10] or dt.datetime.now(dt.UTC).strftime("%Y-%m-%d")
         path = audit_dir / f"decisions-{day}.jsonl"
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, separators=(",", ":"), default=str) + "\n")
-        _recent_keys[key] = None
-        while len(_recent_keys) > _MAX_DEDUPE_KEYS:
-            _recent_keys.pop(next(iter(_recent_keys)))
+        _remember_key(key)
         return record
     except Exception:  # never interrupt trading on audit I/O errors
         logger.warning("decision audit write failed", exc_info=True)

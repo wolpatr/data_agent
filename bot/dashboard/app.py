@@ -356,12 +356,7 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
             "status_code": getattr(exc, "status_code", None),
         }
 
-    if ping_err and ping_err.get("kind") == "unreachable":
-        config_err = config_err or ping_err
-        show_config = None
-        error_kind = "unreachable"
-        error_message = ping_err.get("message") or "Bot unreachable"
-    elif show_config is None:
+    if show_config is None:
         error_kind = config_err.get("kind") if config_err else "unreachable"
         error_message = config_err.get("message") if config_err else "Bot unreachable"
     reachable = show_config is not None
@@ -550,10 +545,27 @@ def invalidate_overview_cache(app: FastAPI) -> None:
     app.state.overview_cache["at"] = 0.0
 
 
+MAX_FORM_BYTES = 65536
+
+
 async def _parse_form(request: Request) -> dict[str, str]:
-    body = await request.body()
-    if len(body) > 65536:
+    declared = request.headers.get("content-length")
+    declared_size = None
+    if declared is not None:
+        try:
+            declared_size = int(declared)
+        except ValueError:
+            declared_size = None
+    if declared_size is not None and declared_size > MAX_FORM_BYTES:
         raise HTTPException(status_code=413, detail="Form body too large")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_FORM_BYTES:
+            raise HTTPException(status_code=413, detail="Form body too large")
+        chunks.append(chunk)
+    body = b"".join(chunks)
     try:
         text = body.decode("utf-8")
     except UnicodeDecodeError as exc:

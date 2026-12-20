@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .health import parse_timestamp
 
@@ -30,6 +31,24 @@ def _sort_stamp(record: dict[str, Any]) -> float:
     return parsed.timestamp() if parsed else 0.0
 
 
+def _iter_reverse_lines(path: Path, block_size: int = 65536) -> Iterator[str]:
+    with path.open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        position = handle.tell()
+        remainder = b""
+        while position > 0:
+            read_size = min(block_size, position)
+            position -= read_size
+            handle.seek(position)
+            chunk = handle.read(read_size) + remainder
+            lines = chunk.split(b"\n")
+            remainder = lines[0]
+            for raw in reversed(lines[1:]):
+                yield raw.decode("utf-8", errors="replace")
+        if remainder:
+            yield remainder.decode("utf-8", errors="replace")
+
+
 def load_decisions(directory: str | Path | None, *, limit: int = 200) -> DecisionFeed:
     """Read decision JSONL files, skip malformed lines, dedupe and sort newest-first."""
     if directory is None:
@@ -37,30 +56,39 @@ def load_decisions(directory: str | Path | None, *, limit: int = 200) -> Decisio
     root = Path(directory)
     if not root.exists() or not root.is_dir():
         return DecisionFeed()
+    files = sorted(root.glob("*.jsonl"))
+    if limit <= 0:
+        return DecisionFeed(files=[p.name for p in files])
     deduped: dict[tuple[str, str, str], dict[str, Any]] = {}
     malformed = 0
-    files = sorted(root.glob("*.jsonl"))
-    for path in files:
+    done = False
+    for path in reversed(files):
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
+            for line in _iter_reverse_lines(path):
+                stripped = line.strip()
+                if not stripped:
+                    continue
+                try:
+                    record = json.loads(stripped)
+                except ValueError:
+                    malformed += 1
+                    continue
+                if not isinstance(record, dict):
+                    malformed += 1
+                    continue
+                key = _record_key(record)
+                existing = deduped.get(key)
+                if existing is None:
+                    deduped[key] = record
+                elif _sort_stamp(record) > _sort_stamp(existing):
+                    deduped[key] = record
+                if len(deduped) >= limit:
+                    done = True
+                    break
         except OSError:
             continue
-        for line in text.splitlines():
-            stripped = line.strip()
-            if not stripped:
-                continue
-            try:
-                record = json.loads(stripped)
-            except ValueError:
-                malformed += 1
-                continue
-            if not isinstance(record, dict):
-                malformed += 1
-                continue
-            key = _record_key(record)
-            existing = deduped.get(key)
-            if existing is None or _sort_stamp(record) >= _sort_stamp(existing):
-                deduped[key] = record
+        if done:
+            break
     records = sorted(deduped.values(), key=_sort_stamp, reverse=True)
     return DecisionFeed(records=records[:limit], malformed=malformed, files=[p.name for p in files])
 
@@ -86,12 +114,13 @@ def _within_window(stamp: Any, candle_start: Any, candle_close: Any) -> bool:
     start = parse_timestamp(candle_start)
     if when is None or start is None:
         return False
-    end = parse_timestamp(candle_close)
-    if end is None or end <= start:
+    close = parse_timestamp(candle_close)
+    if close is None or close <= start:
         import datetime as dt
 
-        end = start + dt.timedelta(hours=1)
-    return start <= when < end
+        close = start + dt.timedelta(hours=1)
+    next_close = close + (close - start)
+    return close <= when < next_close
 
 
 def _lock_active_at(lock: dict[str, Any], candle_start: Any) -> bool:

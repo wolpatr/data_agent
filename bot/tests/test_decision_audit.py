@@ -115,6 +115,25 @@ def test_build_decision_record_shape_includes_hold_and_context():
     json.dumps(record)
 
 
+def test_build_decision_record_prioritizes_exit_on_colliding_signals():
+    row = ema_row(
+        enter_long=1,
+        exit_long=1,
+        do_predict=1,
+        **{"&-up_flat": "up", "up": 0.9},
+    )
+    record = build_decision_record(row=row, strategy="FreqaiEmaExit", pair="BTC/USDT")
+    assert record["action"] == "EXIT"
+    assert record["signal"]["enter_long"] == 1
+    assert record["signal"]["exit_long"] == 1
+    assert not any(reason.startswith("entry:") for reason in record["reasons"])
+    assert any("exit: death cross" in reason for reason in record["reasons"])
+
+    ema_reasons = explain_ema_cross(ema_row(enter_long=1, exit_long=1))
+    assert not any(reason.startswith("entry:") for reason in ema_reasons)
+    assert any("suppressed" in reason for reason in ema_reasons)
+
+
 def test_record_decision_writes_only_in_dry_run_and_live(tmp_path):
     reset_dedupe()
     frame = pd.DataFrame([ema_row()])
@@ -147,6 +166,13 @@ def test_record_decision_dedupes_same_candle_and_swallows_io_errors(tmp_path):
     second = record_decision(config, frame, {"pair": "BTC/USDT"}, strategy_name="EmaCrossBaseline")
     assert first is not None and second is None
     files = list((tmp_path / "user" / "audit").glob("*.jsonl"))
+    assert sum(len(p.read_text(encoding="utf-8").splitlines()) for p in files) == 1
+
+    reset_dedupe()
+    after_restart = record_decision(
+        config, frame, {"pair": "BTC/USDT"}, strategy_name="EmaCrossBaseline"
+    )
+    assert after_restart is None
     assert sum(len(p.read_text(encoding="utf-8").splitlines()) for p in files) == 1
 
     next_frame = pd.DataFrame([ema_row(date=pd.Timestamp("2026-12-20 14:00:00", tz="UTC"))])

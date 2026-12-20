@@ -46,14 +46,14 @@ For the v0.2 bot use `--bot-log bot/bot-v02.log` (and point `--bot-api-url` at i
 
 **Keep both services loopback-only.** The dashboard defaults to `127.0.0.1:8081` and refuses non-loopback binds unless `--allow-non-loopback` is passed deliberately. Do not change freqtrade's `api_server.listen_ip_address` from `127.0.0.1` or expose 8080/8081 on the public interface.
 
-**Remote access only through Tailscale Serve** (HTTPS inside the tailnet; never Tailscale Funnel / public internet):
+**Remote access only through Tailscale Serve** (HTTPS inside the tailnet; never Tailscale Funnel / public internet). Use port 8443 because port 443 is already bound by the existing Caddy container on the target host:
 
 ```
-tailscale serve --bg --https=443 http://127.0.0.1:8081
+tailscale serve --bg --https=8443 http://127.0.0.1:8081
 tailscale serve status
 ```
 
-Open `https://<vps-host>.<tailnet>.ts.net/` from a device in the tailnet. Tailscale terminates TLS and proxies to loopback; the dashboard auto-marks the session cookie `Secure` when it sees HTTPS (`X-Forwarded-Proto: https`), or pass `--secure-cookies` explicitly. Restrict the tailnet ACL to the captain's devices and keep cloud firewall rules closed for 8080/8081/443 on the public interface. A minimal systemd unit can run the same `uv run python -m bot.dashboard ...` command from the repo root with `Restart=on-failure`, `After=network-online.target tailscaled.service`, write access to `docs/interventions.md`, and read access to the logfile/private config. Confirm `ss -ltnp` shows `127.0.0.1:8080` and `127.0.0.1:8081` only.
+Open `https://<vps-host>.<tailnet>.ts.net:8443/` from a device in the tailnet. Tailscale terminates TLS and proxies to loopback; the dashboard auto-marks the session cookie `Secure` when it sees HTTPS (`X-Forwarded-Proto: https`), or pass `--secure-cookies` explicitly. Restrict the tailnet ACL to the captain's devices and keep cloud firewall rules closed for 8080/8081/443/8443 on the public interface. A minimal systemd unit can run the same `uv run python -m bot.dashboard ...` command from the repo root with `Restart=on-failure`, `After=network-online.target tailscaled.service`, write access to `docs/interventions.md`, and read access to the logfile/private config. Confirm `ss -ltnp` shows `127.0.0.1:8080` and `127.0.0.1:8081` only.
 
 **Safe controls and audit.** The dashboard exposes only `start`, `pause`, `stop` and per-trade `force-exit` (never `all`). Every action requires login, CSRF, confirmation, a non-empty single-line reason and server-side bot-state validation; one row is appended to `docs/interventions.md` only after the upstream action succeeds. There are no routes for force-entry, trade deletion, open-order cancellation, config reload or generic proxying. The decision-audit helper (`bot/user_data/strategies/decision_audit.py`) writes one JSONL record per pair-candle decision (including HOLD) under `bot/user_data/audit/` only in live/dry-run, and is behavior-neutral for signals. Experiments read `docs/experiments/*/run.json` plus optional read-only SQLite ledger and show an explicit empty state until the v0.3 runner lands.
 
@@ -64,7 +64,7 @@ Open `https://<vps-host>.<tailnet>.ts.net/` from a device in the tailnet. Tailsc
 - [ ] Bot down (or stopped): dashboard still loads and shows `UNREACHABLE` (plus last known snapshot after a prior successful refresh); never crashes or auto-starts the bot.
 - [ ] Bot running: state pill `RUNNING`, summary strip, open/closed trades (newest-first, entry/exit tags, PnL), decision-audit rows (HOLD included), experiments empty state, logfile + API log tails with ERROR/WARNING counts.
 - [ ] Control action with confirmation + reason succeeds and appends exactly one row to `docs/interventions.md`; missing confirmation/reason or invalid state is rejected without appending; failed upstream action shows error without appending.
-- [ ] `ss -ltnp` confirms `127.0.0.1:8080` and `127.0.0.1:8081` only; `tailscale serve status` shows HTTPS 443 → `http://127.0.0.1:8081`; tailnet URL works from another captain device; Funnel is off and the URL is not public.
+- [ ] `ss -ltnp` confirms `127.0.0.1:8080` and `127.0.0.1:8081` only; `tailscale serve status` shows HTTPS 8443 → `http://127.0.0.1:8081`; tailnet URL works from another captain device; Funnel is off and the URL is not public.
 - [ ] No secrets, `.venv`, runtime DBs or audit JSONL are staged/committed.
 
 ## 2. Control surface (REST API)

@@ -2,7 +2,28 @@
   "use strict";
 
   var statusEl = document.getElementById("status");
-  var currentState = statusEl ? statusEl.getAttribute("data-state") : null;
+
+  function statusSignature(state, stale, staleWarning, reachable, fromSnapshot, errorMessage, errorKind) {
+    return JSON.stringify([
+      state || "",
+      Boolean(stale),
+      staleWarning || "",
+      Boolean(reachable),
+      Boolean(fromSnapshot),
+      errorMessage || "",
+      errorKind || ""
+    ]);
+  }
+
+  var currentSignature = statusEl ? statusSignature(
+    statusEl.getAttribute("data-state"),
+    statusEl.getAttribute("data-stale") === "true",
+    statusEl.getAttribute("data-stale-warning"),
+    statusEl.getAttribute("data-reachable") === "true",
+    statusEl.getAttribute("data-from-snapshot") === "true",
+    statusEl.getAttribute("data-error-message"),
+    statusEl.getAttribute("data-error-kind")
+  ) : null;
 
   function updatePill(state) {
     var pill = document.getElementById("state-pill");
@@ -25,14 +46,24 @@
       });
       if (!response.ok) return;
       var payload = await response.json();
-      var nextState = payload && payload.state ? payload.state.state : null;
+      var state = payload && payload.state ? payload.state : {};
+      var nextState = state.state;
       if (!nextState) return;
-      if (currentState && nextState !== currentState) {
+      var nextSignature = statusSignature(
+        nextState,
+        state.stale,
+        state.stale_warning,
+        payload.reachable,
+        payload.from_snapshot,
+        payload.error_message,
+        payload.error_kind
+      );
+      if (currentSignature && nextSignature !== currentSignature) {
         window.location.reload();
         return;
       }
       updatePill(nextState);
-      currentState = nextState;
+      currentSignature = nextSignature;
     } catch (err) {
       /* dashboard stays usable if one poll fails */
     }
