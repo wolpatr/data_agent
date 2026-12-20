@@ -110,6 +110,8 @@ The bot runs unattended on the cloud host `hermes-ubuntu-4gb-nbg1-1` (Ubuntu 26.
 ### 9.1 One-time host setup (as `hermes`)
 
 ```bash
+sudo apt-get update
+sudo apt-get install -y sqlite3 curl python3
 APP_DIR=/home/hermes/work/data_agent
 git -C "$APP_DIR" pull --ff-only
 ( cd "$APP_DIR" && uv sync --locked )            # exact versions from uv.lock; no --upgrade during the gate
@@ -153,6 +155,7 @@ APP_DIR=/home/hermes/work/data_agent
 sudo install -m 644 "$APP_DIR"/deploy/data-agent.service /etc/systemd/system/
 sudo install -m 644 "$APP_DIR"/deploy/data-agent-backup.service "$APP_DIR"/deploy/data-agent-backup.timer /etc/systemd/system/
 sudo install -m 644 "$APP_DIR"/deploy/data-agent-healthcheck.service "$APP_DIR"/deploy/data-agent-healthcheck.timer /etc/systemd/system/
+sudo install -d -m 755 /home/hermes/bin
 sudo install -m 755 "$APP_DIR"/deploy/data-agent-backup /home/hermes/bin/
 sudo install -m 755 "$APP_DIR"/deploy/data-agent-healthcheck /home/hermes/bin/
 sudo systemd-analyze verify /etc/systemd/system/data-agent.service

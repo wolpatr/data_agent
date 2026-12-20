@@ -5,12 +5,13 @@
 # data-agent-healthcheck.timer as user hermes.
 set -euo pipefail
 
-APP_DIR=/home/hermes/work/data_agent
+APP_DIR=${APP_DIR:-/home/hermes/work/data_agent}
+API_BASE=${API_BASE:-http://127.0.0.1:8080}
 CFG="$APP_DIR/bot/config-private.json"
 
-curl -fsS --max-time 5 http://127.0.0.1:8080/api/v1/ping >/dev/null
+curl -fsS --max-time 5 "$API_BASE/api/v1/ping" >/dev/null
 
-python3 - "$CFG" <<'PY'
+python3 - "$CFG" "$API_BASE" <<'PY'
 import base64
 import json
 import sys
@@ -18,8 +19,9 @@ import urllib.request
 
 api = json.load(open(sys.argv[1], encoding="utf-8"))["api_server"]
 token = base64.b64encode(f'{api["username"]}:{api["password"]}'.encode()).decode()
+base = sys.argv[2].rstrip("/")
 req = urllib.request.Request(
-    "http://127.0.0.1:8080/api/v1/show_config",
+    f"{base}/api/v1/show_config",
     headers={"Authorization": f"Basic {token}"},
 )
 with urllib.request.urlopen(req, timeout=5) as response:

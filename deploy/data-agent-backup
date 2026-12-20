@@ -6,8 +6,8 @@
 # DB runs in WAL mode and .backup is the only safe online copy.
 set -euo pipefail
 
-APP_DIR=/home/hermes/work/data_agent
-BACKUP_DIR=/home/hermes/backups/data-agent
+APP_DIR=${APP_DIR:-/home/hermes/work/data_agent}
+BACKUP_DIR=${BACKUP_DIR:-/home/hermes/backups/data-agent}
 DB="$APP_DIR/bot/tradesv3.dryrun.sqlite"
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 
@@ -15,17 +15,26 @@ umask 077
 mkdir -p "$BACKUP_DIR"
 chmod 700 "$BACKUP_DIR"
 
+WORK=$(mktemp -d "$BACKUP_DIR/.tmp-$STAMP.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
 if [ -f "$DB" ]; then
-  sqlite3 "$DB" ".backup '$BACKUP_DIR/tradesv3.dryrun-$STAMP.sqlite'"
-  sqlite3 "$BACKUP_DIR/tradesv3.dryrun-$STAMP.sqlite" "PRAGMA integrity_check;" | grep -qx ok
+  TMP_DB="$WORK/tradesv3.dryrun.sqlite"
+  sqlite3 "$DB" ".backup '$TMP_DB'"
+  sqlite3 "$TMP_DB" "PRAGMA integrity_check;" | grep -qx ok
+  mv "$TMP_DB" "$BACKUP_DIR/tradesv3.dryrun-$STAMP.sqlite"
 fi
 
 if [ -f "$APP_DIR/bot/config-private.json" ]; then
-  install -m 600 "$APP_DIR/bot/config-private.json" "$BACKUP_DIR/config-private-$STAMP.json"
+  TMP_CONFIG="$WORK/config-private.json"
+  install -m 600 "$APP_DIR/bot/config-private.json" "$TMP_CONFIG"
+  mv "$TMP_CONFIG" "$BACKUP_DIR/config-private-$STAMP.json"
 fi
 
 if [ -d "$APP_DIR/bot/user_data/news" ]; then
-  tar -C "$APP_DIR/bot/user_data" -czf "$BACKUP_DIR/news-$STAMP.tar.gz" news
+  TMP_NEWS="$WORK/news.tar.gz"
+  tar -C "$APP_DIR/bot/user_data" -czf "$TMP_NEWS" news
+  mv "$TMP_NEWS" "$BACKUP_DIR/news-$STAMP.tar.gz"
 fi
 
 find "$BACKUP_DIR" -type f -mtime +30 -delete
