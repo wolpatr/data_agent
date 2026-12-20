@@ -15,11 +15,16 @@ HEADER = (
     "|---|---|---|---|---|\n"
 )
 _CELL_SPLIT = re.compile(r"(?<!\\)\|")
+_LINE_BREAKS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
+
+
+def _has_line_break(text: str) -> bool:
+    return any(char in text for char in _LINE_BREAKS)
 
 
 def _escape_cell(value: str) -> str:
     text = str(value).strip()
-    if "\n" in text or "\r" in text:
+    if _has_line_break(text):
         raise ValueError("intervention fields must not contain newlines")
     return text.replace("\\", "\\\\").replace("|", "\\|")
 
@@ -32,7 +37,7 @@ def validate_reason(reason: str) -> str:
     text = str(reason or "").strip()
     if not text:
         raise ValueError("a non-empty reason is required")
-    if "\n" in text or "\r" in text:
+    if _has_line_break(text):
         raise ValueError("reason must be a single line")
     if len(text) > 500:
         raise ValueError("reason must be at most 500 characters")
@@ -79,20 +84,20 @@ def append_intervention(
         timestamp=timestamp,
     )
     target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("a+", encoding="utf-8") as handle:
+    with target.open("a+b") as handle:
         fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
         try:
             handle.seek(0, 2)
             size = handle.tell()
             if size == 0:
-                handle.write(HEADER)
+                handle.write(HEADER.encode("utf-8"))
             else:
                 handle.seek(size - 1)
                 last = handle.read(1)
                 handle.seek(0, 2)
-                if last != "\n":
-                    handle.write("\n")
-            handle.write(row + "\n")
+                if last != b"\n":
+                    handle.write(b"\n")
+            handle.write((row + "\n").encode("utf-8"))
             handle.flush()
         finally:
             fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
@@ -107,7 +112,7 @@ def read_interventions(path: str | Path | None, *, limit: int = 20) -> list[dict
     if not target.exists():
         return []
     try:
-        lines = target.read_text(encoding="utf-8").splitlines()
+        lines = target.read_bytes().decode("utf-8", errors="replace").splitlines()
     except OSError:
         return []
     rows: list[dict[str, str]] = []

@@ -278,6 +278,40 @@ def test_concurrent_intervention_appends_are_serialized(tmp_path):
     assert all(line.count(" | ") >= 4 for line in rows)
 
 
+def test_intervention_reader_and_writer_tolerate_truncated_utf8(tmp_path):
+    path = tmp_path / "docs" / "interventions.md"
+    path.parent.mkdir(parents=True)
+    partial = "| 2026-12-20 14:00:00Z | Partial | cmd | reason é".encode("utf-8")[:-1]
+    path.write_bytes(HEADER.encode("utf-8") + partial)
+
+    assert read_interventions(path) == []
+
+    append_intervention(
+        path,
+        action="Pause entries",
+        command="`POST /api/v1/pause`",
+        reason="recovered",
+        before_state="running",
+        after_state="paused",
+    )
+    parsed = read_interventions(path)
+    assert parsed[0]["reason"] == "recovered"
+
+
+@pytest.mark.parametrize("sep", ["\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+def test_intervention_fields_reject_all_line_separators(sep):
+    with pytest.raises(ValueError):
+        validate_reason(f"pause{sep}entries")
+    with pytest.raises(ValueError):
+        format_row(
+            action=f"Pause{sep}entries",
+            command="`POST /api/v1/pause`",
+            reason="test",
+            before_state="running",
+            after_state="paused",
+        )
+
+
 def test_intervention_writer_creates_missing_file_with_header(tmp_path):
     path = tmp_path / "new" / "interventions.md"
     row = append_intervention(
