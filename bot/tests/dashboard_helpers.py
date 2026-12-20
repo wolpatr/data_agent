@@ -60,7 +60,7 @@ def sample_open_trade() -> dict[str, Any]:
         "total_profit_abs": 2.65,
         "stoploss_current_dist": -0.052,
         "enter_tag": None,
-        "open_date": "2026-12-20 13:00:00",
+        "open_date": "2026-12-20 14:00:00",
         "strategy": "EmaCrossBaseline",
         "orders": [{"status": "closed"}],
     }
