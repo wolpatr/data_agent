@@ -111,8 +111,13 @@ The bot runs unattended on the cloud host `hermes-ubuntu-4gb-nbg1-1` (Ubuntu 26.
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y sqlite3 curl python3
+sudo apt-get install -y sqlite3 curl python3 git
+curl -LsSf https://astral.sh/uv/install.sh | sh   # official uv installer -> ~/.local/bin/uv
+export PATH="$HOME/.local/bin:$PATH"
 APP_DIR=/home/hermes/work/data_agent
+# Fresh host only, if the checkout does not exist yet:
+# sudo install -d -o hermes -g hermes /home/hermes/work
+# git clone git@github.com:wolpatr/data_agent.git "$APP_DIR"
 git -C "$APP_DIR" pull --ff-only
 ( cd "$APP_DIR" && uv sync --locked )            # exact versions from uv.lock; no --upgrade during the gate
 ( cd "$APP_DIR" && uv run freqtrade install-ui )  # freqUI lives in .venv: re-run after every venv rebuild
