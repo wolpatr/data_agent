@@ -21,7 +21,11 @@ def _escape_cell(value: str) -> str:
     text = str(value).strip()
     if "\n" in text or "\r" in text:
         raise ValueError("intervention fields must not contain newlines")
-    return text.replace("|", "\\|")
+    return text.replace("\\", "\\\\").replace("|", "\\|")
+
+
+def _unescape_cell(value: str) -> str:
+    return re.sub(r"\\([\\|])", r"\1", value)
 
 
 def validate_reason(reason: str) -> str:
@@ -118,11 +122,11 @@ def read_interventions(path: str | Path | None, *, limit: int = 20) -> list[dict
             continue
         rows.append(
             {
-                "date": cells[0].replace("\\|", "|"),
-                "action": cells[1].replace("\\|", "|"),
-                "command": cells[2].replace("\\|", "|"),
-                "reason": cells[3].replace("\\|", "|"),
-                "bot_state": cells[4].replace("\\|", "|"),
+                "date": _unescape_cell(cells[0]),
+                "action": _unescape_cell(cells[1]),
+                "command": _unescape_cell(cells[2]),
+                "reason": _unescape_cell(cells[3]),
+                "bot_state": _unescape_cell(cells[4]),
             }
         )
     return list(reversed(rows))[:limit]

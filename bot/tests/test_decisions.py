@@ -167,6 +167,12 @@ def test_correlate_decisions_links_trade_id_and_annotates_blockers():
     assert "trade_id" not in enter_record
 
 
+def test_correlate_decisions_treats_negative_capacity_as_unlimited():
+    enter = record(action="ENTER", candle="2026-12-20T13:00:00Z")
+    result = correlate_decisions([enter], open_trades=[], state="running", max_open_trades=-1)
+    assert result[0]["blocked_by"] == "no trade recorded"
+
+
 def test_correlate_decisions_does_not_link_hold_to_stoploss_close():
     hold_record = record(action="HOLD", candle="2026-12-20T13:00:00Z")
     stoploss_closed = {

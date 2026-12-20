@@ -181,7 +181,12 @@ def correlate_decisions(
                         reason = lock.get("reason") or "active lock"
                         blocker = f"lock: {reason}"
                         break
-                if blocker is None and capacity is not None and len(open_trades) >= capacity:
+                if (
+                    blocker is None
+                    and capacity is not None
+                    and capacity >= 0
+                    and len(open_trades) >= capacity
+                ):
                     blocker = "max_open_trades full"
                 if blocker is None:
                     blocker = "no trade recorded"

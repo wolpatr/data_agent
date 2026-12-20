@@ -71,6 +71,8 @@ def test_real_private_config_is_ignored_by_git():
     repo = Path(__file__).resolve().parents[2]
     for ignored_path in (
         "bot/config-private.json",
+        "bot/bot.log",
+        "bot/bot-v02.log",
         "bot/tradesv3.dryrun.sqlite",
         "bot/tradesv3.dryrun.v02.sqlite",
         "data/experiments.sqlite",

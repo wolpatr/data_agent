@@ -235,6 +235,20 @@ def test_intervention_writer_format_escaping_and_lock(tmp_path):
     assert parsed[0]["reason"] == "a | b"
     assert parsed[1]["action"] == "row"
 
+    tricky_reason = "a \\| b\\c"
+    append_intervention(
+        path,
+        action="Pause entries",
+        command="`POST /api/v1/pause`",
+        reason=tricky_reason,
+        before_state="running",
+        after_state="paused",
+        timestamp=stamp,
+    )
+    parsed = read_interventions(path)
+    assert parsed[0]["reason"] == tricky_reason
+    assert parsed[1]["reason"] == "a | b"
+
     with pytest.raises(ValueError):
         validate_reason("")
     with pytest.raises(ValueError):

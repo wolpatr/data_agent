@@ -4,7 +4,7 @@ __pycache__/
 .venv/
 bot/config-private.json
 *.sqlite*
-bot/bot.log*
+bot/*.log*
 bot/user_data/data/
 bot/user_data/news/
 bot/user_data/models/

@@ -100,16 +100,17 @@ def derive_state(
     last_process_age = None
     if last_process is not None:
         last_process_age = max(0, int((current - last_process).total_seconds()))
+    active_loop = state in {"running", "paused"}
     uptime = None
-    if bot_start is not None and state == "running":
+    if bot_start is not None and active_loop:
         uptime = max(0, int((current - bot_start).total_seconds()))
 
     stale = False
     warning = None
-    if state == "running":
+    if active_loop:
         if last_process is None:
             stale = True
-            warning = "Bot is running but /health has no last_process timestamp"
+            warning = f"Bot is {state} but /health has no last_process timestamp"
         elif last_process_age is not None and last_process_age > stale_after_seconds:
             stale = True
             warning = (

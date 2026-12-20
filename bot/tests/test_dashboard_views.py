@@ -43,6 +43,20 @@ def test_derive_state_handles_stopped_nulls_fresh_stale_and_unreachable():
     assert stale["stale"] is True
     assert "stale" in stale["stale_warning"].lower()
 
+    stale_paused = derive_state(
+        {"state": "paused"},
+        {
+            "last_process_ts": stale_ms,
+            "bot_start_ts": int((now - dt.timedelta(hours=2)).timestamp() * 1000),
+        },
+        now=now,
+        stale_after_seconds=300,
+    )
+    assert stale_paused["state"] == "paused"
+    assert stale_paused["stale"] is True
+    assert "stale" in stale_paused["stale_warning"].lower()
+    assert stale_paused["uptime_seconds"] == 7200
+
     missing_health = derive_state({"state": "running"}, {}, now=now, stale_after_seconds=300)
     assert missing_health["stale"] is True
     assert "last_process" in missing_health["stale_warning"]
@@ -208,6 +222,27 @@ def test_running_stale_health_shows_stale_warning(tmp_path):
         assert "RUNNING" in html
 
 
+def test_partial_source_failure_preserves_previous_snapshot_sections(tmp_path):
+    app, _settings, bot = make_app(tmp_path)
+    bot.state = "running"
+    with TestClient(app, base_url="http://testserver") as client:
+        login(client)
+        initial = client.get("/api/overview?refresh=1").json()
+        assert initial["open_trades"][0]["trade_id"] == 1
+
+        bot.failures["/api/v1/status"] = (502, {"error": "Error querying /api/v1/status: down"})
+        partial_response = client.get("/api/overview?refresh=1")
+        assert partial_response.status_code == 200
+        partial = partial_response.json()
+        assert any(err["source"] == "status" for err in partial["errors"])
+        assert partial["open_trades"][0]["trade_id"] == 1
+
+        bot.unreachable = True
+        down = client.get("/api/overview?refresh=1").json()
+        assert down["from_snapshot"] is True
+        assert down["open_trades"][0]["trade_id"] == 1
+
+
 def test_unreachable_bot_renders_error_and_last_known_snapshot(tmp_path):
     app, _settings, bot = make_app(tmp_path)
     bot.state = "running"
@@ -265,6 +300,11 @@ def test_dashboard_starts_and_stays_usable_when_bot_unreachable(tmp_path):
         assert "No open trades" in html
         assert "No experiment runs yet" in html
         assert "Strategy information unavailable" in html
+        assert "DRY-RUN" not in html
+        payload = client.get("/api/overview").json()
+        assert payload["mode_badge"] == ["unknown", "UNKNOWN"]
+        assert payload["config"]["timeframe"] is None
+        assert payload["config"]["dry_run"] is False
 
 
 def test_upstream_502_json_is_shown_without_blanking_page(tmp_path):

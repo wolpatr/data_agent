@@ -147,6 +147,19 @@ def _safe_float(value: Any) -> float | None:
     return result
 
 
+def _format_max_open_trades(value: Any) -> Any:
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, float) and math.isinf(value):
+        return "∞"
+    if isinstance(value, str) and value.strip().lower() in {"inf", "infinity", "∞"}:
+        return "∞"
+    number = _safe_float(value)
+    if number is not None and number < 0:
+        return "∞"
+    return value
+
+
 def _public_config(show_config: dict[str, Any]) -> dict[str, Any]:
     exchange = show_config.get("exchange")
     if isinstance(exchange, dict):
@@ -154,14 +167,14 @@ def _public_config(show_config: dict[str, Any]) -> dict[str, Any]:
     return {
         "bot_name": show_config.get("bot_name"),
         "strategy": show_config.get("strategy"),
-        "timeframe": show_config.get("timeframe") or "1h",
+        "timeframe": show_config.get("timeframe"),
         "exchange": exchange,
         "dry_run": bool(show_config.get("dry_run", False)),
         "demo_trading": bool(show_config.get("demo_trading", False)),
         "runmode": show_config.get("runmode"),
         "stake_amount": show_config.get("stake_amount"),
         "stake_currency": show_config.get("stake_currency"),
-        "max_open_trades": show_config.get("max_open_trades"),
+        "max_open_trades": _format_max_open_trades(show_config.get("max_open_trades")),
         "stoploss": show_config.get("stoploss"),
         "minimal_roi": show_config.get("minimal_roi"),
         "order_types": show_config.get("order_types"),
@@ -256,7 +269,7 @@ async def _gather_attempts(calls: list[tuple[str, Any]]) -> tuple[dict[str, Any]
 def _empty_core() -> dict[str, Any]:
     return {
         "config": _public_config({}),
-        "mode_badge": ("dry-run", "DRY-RUN · paper"),
+        "mode_badge": ("unknown", "UNKNOWN"),
         "strategy": {"name": None, "timeframe": None, "params": []},
         "open_trades": [],
         "closed_trades": [],
@@ -300,9 +313,7 @@ def _build_summary(
     closed_count = int(_safe_float(closed_count_raw) or 0)
     trade_count_raw = profit.get("trade_count") if isinstance(profit, dict) else None
     trade_count = int(_safe_float(trade_count_raw) or len(closed_trades))
-    max_open = show_config.get("max_open_trades")
-    if isinstance(max_open, str) and max_open.lower() in {"inf", "infinity"}:
-        max_open = "∞"
+    max_open = _format_max_open_trades(show_config.get("max_open_trades"))
     gate_target = 30
     first_trade = None
     for trade in closed_trades:
@@ -398,7 +409,7 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
     else:
         config_dict = show_config if isinstance(show_config, dict) else {}
         strategy_name = config_dict.get("strategy")
-        timeframe = config_dict.get("timeframe") or "1h"
+        timeframe = config_dict.get("timeframe")
         calls: list[tuple[str, Any]] = [
             ("health", client.health()),
             ("status", client.status()),
@@ -416,6 +427,15 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
         values, errors = await _gather_attempts(calls)
         if ping_err:
             errors.append(ping_err)
+        failed_sources = {err.get("source") for err in errors if isinstance(err, dict)}
+        previous_core = snapshot_store.get("core")
+        if not isinstance(previous_core, dict):
+            previous_core = {}
+
+        def _retained(source: str, key: str, current: Any) -> Any:
+            if source in failed_sources and key in previous_core:
+                return copy.deepcopy(previous_core[key])
+            return current
 
         health_payload = values.get("health")
         derived = derive_state(
@@ -426,19 +446,29 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
         )
         open_trades = values.get("status") if isinstance(values.get("status"), list) else []
         open_trades = [t for t in open_trades if isinstance(t, dict)]
+        open_trades = _retained("status", "open_trades", open_trades)
         trades_payload = values.get("trades") if isinstance(values.get("trades"), dict) else {}
         closed_trades = trades_payload.get("trades") if isinstance(trades_payload.get("trades"), list) else []
         closed_trades = [t for t in closed_trades if isinstance(t, dict)]
         closed_trades.sort(key=lambda t: _trade_ts(t, "close_date"), reverse=True)
+        closed_trades = _retained("trades", "closed_trades", closed_trades)
         profit = values.get("profit") if isinstance(values.get("profit"), dict) else {}
+        profit = _retained("profit", "profit", profit)
         stats = values.get("stats") if isinstance(values.get("stats"), dict) else {}
+        stats = _retained("stats", "stats", stats)
         performance = values.get("performance") if isinstance(values.get("performance"), dict) else {}
+        performance = _retained("performance", "performance", performance)
         balance = values.get("balance") if isinstance(values.get("balance"), dict) else {}
+        balance = _retained("balance", "balance", balance)
         locks = _normalize_locks(values.get("locks"))
+        locks = _retained("locks", "locks", locks)
         whitelist = _normalize_whitelist(values.get("whitelist"))
+        whitelist = _retained("whitelist", "whitelist", whitelist)
         pairs = [str(p) for p in whitelist.get("whitelist", []) if p][:6]
+        strategy = _retained("strategy", "strategy", _public_strategy(values.get("strategy")))
+        logs_payload = _retained("logs", "logs_payload", values.get("logs"))
         contexts: list[dict[str, Any]] = []
-        if pairs:
+        if pairs and isinstance(timeframe, str) and timeframe:
             candle_calls = [
                 (
                     f"pair_candles:{pair}",
@@ -453,15 +483,26 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
             ]
             candle_values, candle_errors = await _gather_attempts(candle_calls)
             errors.extend(candle_errors)
+            failed_sources.update(
+                err.get("source") for err in candle_errors if isinstance(err, dict)
+            )
+            previous_contexts = {
+                ctx.get("pair"): ctx
+                for ctx in (previous_core.get("contexts") or [])
+                if isinstance(ctx, dict) and ctx.get("pair")
+            }
             for pair in pairs:
-                context = live_decision_context(candle_values.get(f"pair_candles:{pair}"))
+                source = f"pair_candles:{pair}"
+                context = live_decision_context(candle_values.get(source))
                 if context:
                     contexts.append(context)
+                elif source in failed_sources and pair in previous_contexts:
+                    contexts.append(copy.deepcopy(previous_contexts[pair]))
 
         core = {
             "config": _public_config(config_dict),
             "mode_badge": _mode_badge(config_dict),
-            "strategy": _public_strategy(values.get("strategy")),
+            "strategy": strategy,
             "open_trades": open_trades,
             "closed_trades": closed_trades,
             "profit": profit,
@@ -472,7 +513,7 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
             "whitelist": whitelist,
             "pairs": pairs,
             "contexts": contexts,
-            "logs_payload": values.get("logs"),
+            "logs_payload": logs_payload,
             "summary": _build_summary(
                 show_config=config_dict,
                 profit=profit,
