@@ -237,10 +237,22 @@ def test_partial_source_failure_preserves_previous_snapshot_sections(tmp_path):
         assert any(err["source"] == "status" for err in partial["errors"])
         assert partial["open_trades"][0]["trade_id"] == 1
 
+        bot.failures["/api/v1/health"] = (502, {"error": "Error querying /api/v1/health: down"})
+        health_partial = client.get("/api/overview?refresh=1").json()
+        assert any(err["source"] == "health" for err in health_partial["errors"])
+        assert health_partial["state"]["state"] == "running"
+        assert health_partial["state"]["stale"] is False
+        assert health_partial["state"]["stale_warning"] is None
+        assert health_partial["state"]["last_process_ts"] == partial["state"]["last_process_ts"]
+        assert health_partial["state"]["bot_start_ts"] == partial["state"]["bot_start_ts"]
+        assert health_partial["state"]["uptime_seconds"] is not None
+
         bot.unreachable = True
         down = client.get("/api/overview?refresh=1").json()
         assert down["from_snapshot"] is True
         assert down["open_trades"][0]["trade_id"] == 1
+        assert down["state"]["last_process_ts"] == partial["state"]["last_process_ts"]
+        assert down["state"]["bot_start_ts"] == partial["state"]["bot_start_ts"]
 
 
 def test_unreachable_bot_renders_error_and_last_known_snapshot(tmp_path):

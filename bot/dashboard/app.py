@@ -385,6 +385,7 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
                 "last_process_ts": known_health.get("last_process_ts"),
                 "last_process_age_seconds": None,
                 "bot_start_ts": known_health.get("bot_start_ts"),
+                "bot_startup_ts": known_health.get("bot_startup_ts"),
                 "uptime_seconds": None,
                 "last_known_state": known_health.get("state"),
             }
@@ -437,7 +438,15 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
                 return copy.deepcopy(previous_core[key])
             return current
 
-        health_payload = values.get("health")
+        previous_state = previous_core.get("state")
+        if "health" in failed_sources and isinstance(previous_state, dict):
+            health_payload: Any = {
+                "last_process_ts": previous_state.get("last_process_ts"),
+                "bot_start_ts": previous_state.get("bot_start_ts"),
+                "bot_startup_ts": previous_state.get("bot_startup_ts"),
+            }
+        else:
+            health_payload = values.get("health")
         derived = derive_state(
             config_dict,
             health_payload if isinstance(health_payload, dict) else None,
