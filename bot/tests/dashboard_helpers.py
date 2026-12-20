@@ -196,8 +196,8 @@ class MockBot:
                     "trade_count": len(self.closed_trades),
                     "closed_trade_count": len(self.closed_trades),
                     "winrate": 0.66,
-                    "max_drawdown": -0.05,
-                    "current_drawdown": -0.01,
+                    "max_drawdown": 0.05,
+                    "current_drawdown": 0.01,
                 },
                 request=request,
             )

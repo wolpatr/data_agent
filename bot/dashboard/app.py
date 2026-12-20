@@ -98,7 +98,7 @@ def _fmt_num(value: Any, digits: int = 2, suffix: str = "") -> str:
     return f"{number:,.{digits}f}{suffix}"
 
 
-def _fmt_pct(value: Any, digits: int = 2) -> str:
+def _format_pct(value: Any, digits: int, *, signed: bool) -> str:
     if value is None or value == "":
         return "—"
     try:
@@ -107,7 +107,22 @@ def _fmt_pct(value: Any, digits: int = 2) -> str:
         return str(value)
     if math.isnan(number):
         return "—"
-    return f"{number:+.{digits}f}%"
+    if signed:
+        return f"{number:+.{digits}f}%"
+    return f"{number:.{digits}f}%"
+
+
+def _fmt_pct(value: Any, digits: int = 2) -> str:
+    return _format_pct(value, digits, signed=True)
+
+
+def _fmt_pct_unsigned(value: Any, digits: int = 2) -> str:
+    return _format_pct(value, digits, signed=False)
+
+
+def _iso_ts(value: Any) -> str | None:
+    parsed = parse_timestamp(value)
+    return parsed.strftime("%Y-%m-%dT%H:%M:%SZ") if parsed else None
 
 
 def _fmt_ts(value: Any) -> str:
@@ -375,15 +390,17 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
             core = copy.deepcopy(snapshot_store["core"])
             from_snapshot = True
             known_health = core.get("state") or {}
+            stored_health = snapshot_store.get("health")
+            health_source = stored_health if isinstance(stored_health, dict) else known_health
             derived = {
                 "state": "unreachable",
                 "label": "UNREACHABLE",
                 "stale": False,
                 "stale_warning": None,
-                "last_process_ts": known_health.get("last_process_ts"),
+                "last_process_ts": _iso_ts(health_source.get("last_process_ts")),
                 "last_process_age_seconds": None,
-                "bot_start_ts": known_health.get("bot_start_ts"),
-                "bot_startup_ts": known_health.get("bot_startup_ts"),
+                "bot_start_ts": _iso_ts(health_source.get("bot_start_ts")),
+                "bot_startup_ts": _iso_ts(health_source.get("bot_startup_ts")),
                 "uptime_seconds": None,
                 "last_known_state": known_health.get("state"),
             }
@@ -434,15 +451,13 @@ async def _build_overview(app: FastAPI, *, force: bool = False) -> dict[str, Any
                 return copy.deepcopy(previous_core[key])
             return current
 
-        previous_state = previous_core.get("state")
-        if "health" in failed_sources and isinstance(previous_state, dict):
-            health_payload: Any = {
-                "last_process_ts": previous_state.get("last_process_ts"),
-                "bot_start_ts": previous_state.get("bot_start_ts"),
-                "bot_startup_ts": previous_state.get("bot_startup_ts"),
-            }
+        if "health" in failed_sources:
+            stored_health = snapshot_store.get("health")
+            health_payload = stored_health if isinstance(stored_health, dict) else None
         else:
             health_payload = values.get("health")
+            if isinstance(health_payload, dict):
+                snapshot_store["health"] = copy.deepcopy(health_payload)
         derived = derive_state(
             config_dict,
             health_payload if isinstance(health_payload, dict) else None,
@@ -646,11 +661,12 @@ def create_app(
     app.state.settings = settings
     app.state.client = client
     app.state.overview_cache = {"data": None, "at": 0.0}
-    app.state.last_snapshot = {"at": None, "core": None}
+    app.state.last_snapshot = {"at": None, "core": None, "health": None}
 
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
     templates.env.filters["fmt_num"] = _fmt_num
     templates.env.filters["fmt_pct"] = _fmt_pct
+    templates.env.filters["fmt_pct_unsigned"] = _fmt_pct_unsigned
     templates.env.filters["fmt_ts"] = _fmt_ts
     templates.env.filters["short_sha"] = _short_sha
     templates.env.filters["fmt_duration"] = format_duration

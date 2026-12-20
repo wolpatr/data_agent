@@ -111,6 +111,7 @@ def test_build_decision_record_shape_includes_hold_and_context():
     assert record["reasons"]
     assert record["context"]["ema_fast"] == 101.0
     assert record["context"]["ema_slow_prev"] == 100.0
+    assert "entry_threshold" not in record["context"]
     assert record["close"] == 47123.45
     json.dumps(record)
 
@@ -257,6 +258,7 @@ def test_ema_cross_strategy_audit_hook_is_behavior_neutral(tmp_path):
     assert record["strategy"] == "EmaCrossBaseline"
     assert record["pair"] == "BTC/USDT"
     assert record["action"] in {"ENTER", "EXIT", "HOLD"}
+    assert "entry_threshold" not in record["context"]
 
     backtest_config = {
         "strategy": "EmaCrossBaseline",

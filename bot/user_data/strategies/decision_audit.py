@@ -332,7 +332,7 @@ def build_decision_record(
     pair: str,
     timeframe: str = "1h",
     runmode: str = "dry_run",
-    entry_proba: float = 0.55,
+    entry_proba: float | None = None,
     prev: Any = None,
     ts_utc: dt.datetime | None = None,
     reasons: list[str] | None = None,
@@ -343,16 +343,20 @@ def build_decision_record(
     enter_tag = _clean(_get(row, "enter_tag"))
     exit_tag = _clean(_get(row, "exit_tag"))
     action = "EXIT" if exit_long == 1 else "ENTER" if enter_long == 1 else "HOLD"
-    if reasons is None:
-        is_freqai = (
-            strategy == "FreqaiEmaExit"
-            or _get(row, "do_predict") is not None
-            or _get(row, "&-up_flat") is not None
-            or _get(row, "up") is not None
-        )
-        if is_freqai:
-            reasons = explain_freqai_gate(row, prev, entry_proba=entry_proba)
-        else:
+    is_freqai = (
+        strategy == "FreqaiEmaExit"
+        or _get(row, "do_predict") is not None
+        or _get(row, "&-up_flat") is not None
+        or _get(row, "up") is not None
+    )
+    effective_entry_proba: float | None
+    if is_freqai:
+        effective_entry_proba = 0.55 if entry_proba is None else float(entry_proba)
+        if reasons is None:
+            reasons = explain_freqai_gate(row, prev, entry_proba=effective_entry_proba)
+    else:
+        effective_entry_proba = None
+        if reasons is None:
             reasons = explain_ema_cross(row, prev)
 
     candle_start_iso = _iso_utc(_get(row, "date"))
@@ -363,7 +367,7 @@ def build_decision_record(
         else None
     )
     stamped = (ts_utc or dt.datetime.now(dt.UTC)).astimezone(dt.UTC)
-    context = _context(row, prev, entry_proba=entry_proba)
+    context = _context(row, prev, entry_proba=effective_entry_proba)
     return {
         "schema_version": SCHEMA_VERSION,
         "ts_utc": stamped.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -394,7 +398,7 @@ def record_decision(
     *,
     strategy_name: str,
     timeframe: str | None = None,
-    entry_proba: float = 0.55,
+    entry_proba: float | None = None,
 ) -> dict[str, Any] | None:
     """Append the latest pair-candle decision to the audit JSONL when live/dry-run.
 

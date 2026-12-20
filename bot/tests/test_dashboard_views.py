@@ -179,6 +179,13 @@ def test_running_overview_renders_trades_decisions_health_logs_and_experiments_e
         assert "logfile boom" in html
         assert "API boom" in html
         assert "1 ERROR" in html
+        assert "+1.25%" in html
+        assert '<span class="metric-value">66.00%</span>' in html
+        assert '<span class="metric-value">5.00%</span>' in html
+        assert '<span class="metric-note">current 1.00%</span>' in html
+        assert "+66.00%" not in html
+        assert "+5.00%" not in html
+        assert "+1.00%" not in html
         assert "No experiment runs yet" in html
         assert "SECRET_STRATEGY_SOURCE_CODE" not in html
         assert settings.password not in html
@@ -232,12 +239,22 @@ def test_running_stale_health_shows_stale_warning(tmp_path):
 def test_partial_source_failure_preserves_previous_snapshot_sections(tmp_path):
     app, _settings, bot = make_app(tmp_path)
     bot.state = "running"
+    base_ms = int(dt.datetime.now(dt.UTC).timestamp() * 1000)
+    bot.health_override = {
+        "last_process": "2026-12-20 13:00:00",
+        "last_process_ts": base_ms - 5_000,
+        "bot_start": "2026-12-20 12:00:00",
+        "bot_start_ts": base_ms - 7_200_000,
+        "bot_startup": "2026-12-20 12:00:00",
+        "bot_startup_ts": base_ms - 7_200_000,
+    }
     with TestClient(app, base_url="http://testserver") as client:
         login(client)
         initial = client.get("/api/overview?refresh=1").json()
         assert initial["open_trades"][0]["trade_id"] == 1
 
         bot.failures["/api/v1/status"] = (502, {"error": "Error querying /api/v1/status: down"})
+        bot.health_override = {**bot.health_override, "last_process_ts": base_ms - 1_000}
         partial_response = client.get("/api/overview?refresh=1")
         assert partial_response.status_code == 200
         partial = partial_response.json()
@@ -407,6 +424,36 @@ def test_empty_database_renders_clear_empty_states(tmp_path):
         assert "No active locks" in html
         assert "No interventions logged yet" in html
         assert "No experiment runs yet" in html
+
+
+def test_experiment_magnitude_rates_render_unsigned_and_returns_keep_sign(tmp_path):
+    app, _settings, _bot = make_app(tmp_path)
+    exp_dir = tmp_path / "docs" / "experiments" / "exp-001"
+    exp_dir.mkdir(parents=True)
+    (exp_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "exp_id": "exp-001",
+                "strategy": "EmaCrossBaseline",
+                "test_fold_sharpe": 1.2,
+                "metrics": {
+                    "annualized_return": 0.31,
+                    "max_drawdown": 0.12,
+                    "winrate": 0.6,
+                    "trade_count": 30,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    with TestClient(app, base_url="http://testserver") as client:
+        login(client)
+        html = client.get("/").text
+        assert '<td data-label="Ann. return" class="num">+31.00%</td>' in html
+        assert '<td data-label="Max DD" class="num">12.00%</td>' in html
+        assert '<td data-label="Win rate" class="num">60.00%</td>' in html
+        assert "+12.00%" not in html
+        assert "+60.00%" not in html
 
 
 def test_decision_filter_tabs_filter_server_rendered_records(tmp_path):

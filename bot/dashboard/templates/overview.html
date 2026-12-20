@@ -85,13 +85,13 @@
     </div>
     <div class="metric card">
       <span class="metric-label">Win rate</span>
-      <span class="metric-value">{{ data.profit.get('winrate')|fmt_pct }}</span>
+      <span class="metric-value">{{ data.profit.get('winrate')|fmt_pct_unsigned }}</span>
       <span class="metric-note">{{ data.summary.trade_count }} total trades</span>
     </div>
     <div class="metric card">
       <span class="metric-label">Max drawdown</span>
-      <span class="metric-value">{{ data.profit.get('max_drawdown')|fmt_pct }}</span>
-      <span class="metric-note">current {{ data.profit.get('current_drawdown')|fmt_pct }}</span>
+      <span class="metric-value">{{ data.profit.get('max_drawdown')|fmt_pct_unsigned }}</span>
+      <span class="metric-note">current {{ data.profit.get('current_drawdown')|fmt_pct_unsigned }}</span>
     </div>
     <div class="metric card">
       <span class="metric-label">Active locks</span>
@@ -333,8 +333,8 @@
                   <td data-label="Config hash" class="mono">{{ run.config_hash|short_sha }}</td>
                   <td data-label="Ann. return" class="num">{{ run.annualized_return|fmt_pct }}</td>
                   <td data-label="Sharpe" class="num"><strong>{{ run.test_fold_sharpe|fmt_num(3) }}</strong></td>
-                  <td data-label="Max DD" class="num">{{ run.max_drawdown|fmt_pct }}</td>
-                  <td data-label="Win rate" class="num">{{ run.winrate|fmt_pct }}</td>
+                  <td data-label="Max DD" class="num">{{ run.max_drawdown|fmt_pct_unsigned }}</td>
+                  <td data-label="Win rate" class="num">{{ run.winrate|fmt_pct_unsigned }}</td>
                   <td data-label="Trades" class="num">{{ run.trade_count if run.trade_count is not none else '—' }}</td>
                   <td data-label="Export" class="small">{{ run.export_path or '—' }}</td>
                 </tr>
