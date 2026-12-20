@@ -13,8 +13,9 @@ import json
 import logging
 import math
 import os
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 SCHEMA_VERSION = 1
 _WRITE_RUNMODES = {"dry_run", "live"}

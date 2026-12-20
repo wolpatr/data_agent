@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 import math
 import os
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from .health import parse_timestamp
 
@@ -78,9 +79,7 @@ def load_decisions(directory: str | Path | None, *, limit: int = 200) -> Decisio
                     continue
                 key = _record_key(record)
                 existing = deduped.get(key)
-                if existing is None:
-                    deduped[key] = record
-                elif _sort_stamp(record) > _sort_stamp(existing):
+                if existing is None or _sort_stamp(record) > _sort_stamp(existing):
                     deduped[key] = record
                 if len(deduped) >= limit:
                     done = True
