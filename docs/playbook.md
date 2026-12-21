@@ -6,9 +6,9 @@ All commands run from the **repo root**. Dependencies are managed by **uv** (`py
 
 ## 0. One-time setup
 
-1. `uv sync` — creates `.venv` from `uv.lock` (freqtrade + pytest + ruff).
+1. `uv sync` — creates `.venv` from `uv.lock` (freqtrade, the dashboard web stack, pytest + ruff).
 2. `uv run freqtrade install-ui` — downloads freqUI, served by the REST API.
-3. Copy `bot/config-private.example.json` → `bot/config-private.json` (gitignored) and set a long random password.
+3. Copy `bot/config-private.example.json` → `bot/config-private.json` (gitignored) and set a long random password and `jwt_secret_key` (also used as the dashboard session secret).
 4. `uv run freqtrade download-data -c bot/config.json --timeframes 1h --timerange 20250101-` — fills the feather store (public OHLCV, no keys).
 5. `uv run freqtrade recursive-analysis -c bot/config.json --timerange 20260901- -v` — confirm indicator variance ≈ 0% for the 100-candle startup window; raise `startup_candle_count` if not.
 6. Optional backtest sanity: `uv run freqtrade backtesting -c bot/config.json --timerange 20260101-`.
@@ -28,9 +28,44 @@ sudo systemctl stop data-agent
 curl -sS -X POST "$BASE/api/v1/start" -u "freqtrade:$FREQTRADE_PASS"
 ```
 
-**Dashboard**: open the Tailscale Serve URL (§9.3), or `http://127.0.0.1:8080` on the host (freqUI).
+**Dashboard**: open `http://127.0.0.1:8081` (companion dashboard, see §1a). Stock freqUI remains at `http://127.0.0.1:8080` as an optional localhost deep-dive only; on the cloud host the dashboard is exposed only through Tailscale Serve (§9.3).
 
-**Daily check** — a 5-second look: freqUI state = `running`, `systemctl is-active data-agent`, no new `ERROR` lines in `bot/bot.log`. The bot runs unattended on the cloud host under systemd (`Restart=always`, `RestartSec=15`); a crash or reboot brings it back `STOPPED`, so re-arm manually and log the action. The gate clock pauses while the bot is stopped or un-rearmed — note any such gaps in the weekly review file. Local development only: `uv run freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log` from the repo root behaves the same way (boots `STOPPED`).
+**Daily check** — a 5-second look: companion dashboard state = `running`/`paused`/`stopped`/`unreachable` with no stale-loop warning, `systemctl is-active data-agent`, no new `ERROR` lines in `bot/bot.log`. The bot runs unattended on the cloud host under systemd (`Restart=always`, `RestartSec=15`); a crash or reboot brings it back `STOPPED`, so re-arm manually and log the action. The gate clock pauses while the bot is stopped or un-rearmed — note any such gaps in the weekly review file. Local development only: `uv run freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log` from the repo root behaves the same way (boots `STOPPED`).
+
+## 1a. Companion dashboard (localhost 8081, Tailscale Serve for remote)
+
+A small FastAPI/Uvicorn/Jinja2 companion service under `bot/dashboard/` renders the at-a-glance overview, safe controls, decision-audit trail, experiments panel and health/log view. It runs as its **own process** and consumes the freqtrade REST API server-side from the gitignored private config, so it stays up and reports **bot unreachable** when the bot is down. It never auto-starts or auto-re-arms the bot.
+
+**Run locally** (from repo root; private config must hold real `api_server.username` / `password` / `jwt_secret_key` and be mode `600`, never committed):
+
+```
+uv run python -m bot.dashboard --host 127.0.0.1 --port 8081 --private-config bot/config-private.json --bot-log bot/bot.log
+```
+
+For the v0.2 bot use `--bot-log bot/bot-v02.log` (and point `--bot-api-url` at its API if different). Optional flags: `--interventions docs/interventions.md`, `--decisions-dir bot/user_data/audit`, `--experiments-dir docs/experiments`, `--experiments-db <read-only sqlite ledger>`, `--stale-after 300`. Open `http://127.0.0.1:8081` and sign in with the private config `api_server` credentials. For a temporary/local test run, copy `bot/config-private.example.json` to a temp path and give it a strong throwaway password/secret; never commit it. Runtime databases (`.sqlite*`), logs, `.venv`, private config and the audit directory (`bot/user_data/audit/`) are gitignored.
+
+**Keep both services loopback-only.** The dashboard defaults to `127.0.0.1:8081` and refuses non-loopback binds. Do not change freqtrade's `api_server.listen_ip_address` from `127.0.0.1` or expose 8080/8081 on the public interface.
+
+**Remote access only through Tailscale Serve** (HTTPS inside the tailnet; never Tailscale Funnel / public internet). Use port 9443 for the dashboard (port 443 is owned by Caddy and port 8443 is used by the optional freqUI Serve in §9.3):
+
+```
+tailscale serve --bg --https=9443 http://127.0.0.1:8081
+tailscale serve status
+```
+
+Open `https://<vps-host>.<tailnet>.ts.net:9443/` from a device in the tailnet. Tailscale terminates TLS and proxies to loopback; the dashboard auto-marks the session cookie `Secure` when it sees HTTPS (`X-Forwarded-Proto: https`), or pass `--secure-cookies` explicitly. Restrict the tailnet ACL to the captain's devices and keep cloud firewall rules closed for 8080/8081/443/8443/9443 on the public interface. A minimal systemd unit can run the same `uv run python -m bot.dashboard ...` command from the repo root with `Restart=on-failure`, `After=network-online.target tailscaled.service`, write access to `docs/interventions.md`, and read access to the logfile/private config. Confirm `ss -ltnp` shows `127.0.0.1:8080` and `127.0.0.1:8081` only.
+
+**Safe controls and audit.** The dashboard exposes only `start`, `pause`, `stop` and per-trade `force-exit` (never `all`). Every action requires login, CSRF, confirmation, a non-empty single-line reason and server-side bot-state validation; one row is appended to `docs/interventions.md` only after the upstream action succeeds. There are no routes for force-entry, trade deletion, open-order cancellation, config reload or generic proxying. The decision-audit helper (`bot/user_data/strategies/decision_audit.py`) writes one JSONL record per pair-candle decision (including HOLD) under `bot/user_data/audit/` only in live/dry-run, and is behavior-neutral for signals. Experiments read `docs/experiments/*/run.json` plus optional read-only SQLite ledger and show an explicit empty state until the v0.3 runner lands.
+
+**Dashboard smoke checklist** (prefer a temporary API port/DB, never the live dry-run database):
+
+- [ ] `uv run pytest bot/tests -q` green; `uv run ruff check bot` clean.
+- [ ] Dashboard starts with a temp/private config and login rejects bad credentials and missing/wrong CSRF; good login renders the overview with `HttpOnly`/`SameSite=Strict` session cookie.
+- [ ] Bot down: dashboard still loads and shows `UNREACHABLE` (plus last known snapshot after a prior successful refresh); never crashes or auto-starts the bot. Bot stopped: shows `STOPPED` with Start/Re-arm enabled and pause/stop disabled.
+- [ ] Bot running: state pill `RUNNING`, summary strip, open/closed trades (newest-first, entry/exit tags, PnL), decision-audit rows (HOLD included), experiments empty state, logfile + API log tails with ERROR/WARNING counts.
+- [ ] Control action with confirmation + reason succeeds and appends exactly one row to `docs/interventions.md`; missing confirmation/reason or invalid state is rejected without appending; failed upstream action shows error without appending.
+- [ ] `ss -ltnp` confirms `127.0.0.1:8080` and `127.0.0.1:8081` only; `tailscale serve status` shows HTTPS 9443 → `http://127.0.0.1:8081`; tailnet URL works from another captain device; Funnel is off and the URL is not public.
+- [ ] No secrets, `.venv`, runtime DBs or audit JSONL are staged/committed.
 
 ## 2. Control surface (REST API)
 
@@ -237,4 +272,4 @@ ls -l /home/hermes/backups/data-agent
 
 ### 9.6 Later: dashboard companion
 
-The planned dashboard companion will listen on port **8081** and get its own Tailscale Serve HTTPS port (443 remains owned by Caddy) in a later PR. Until then, do not publish 8081, add it to the Caddyfile, or expose it publicly.
+The dashboard companion listens on **127.0.0.1:8081** and is exposed only through its own Tailscale Serve HTTPS port **9443** (see §1a; 443 remains owned by Caddy and 8443 serves freqUI). Do not publish 8081 on the public interface, add it to the Caddyfile, or expose it publicly.

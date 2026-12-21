@@ -5,6 +5,7 @@ signals. Carries the decided risk rails in-file (spec: .scratch/agent-v01-spec/s
 decisions: .scratch/agent-v01-spec/map.md).
 """
 import talib.abstract as ta
+from decision_audit import record_decision
 from freqtrade.strategy import IStrategy
 from pandas import DataFrame
 from technical.qtpylib import crossed_above, crossed_below
@@ -68,4 +69,11 @@ class EmaCrossBaseline(IStrategy):
             (crossed_below(dataframe["ema_fast"], dataframe["ema_slow"]) & (dataframe["volume"] > 0)),
             "exit_long",
         ] = 1
+        record_decision(
+            self.config,
+            dataframe,
+            metadata,
+            strategy_name=self.__class__.__name__,
+            timeframe=self.timeframe,
+        )
         return dataframe

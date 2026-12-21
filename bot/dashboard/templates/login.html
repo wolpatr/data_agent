@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Sign in · data-agent dashboard{% endblock %}
+{% block body %}
+<main class="login-shell">
+  <section class="card login-card" aria-labelledby="login-title">
+    <p class="eyebrow">data-agent · companion dashboard</p>
+    <h1 id="login-title">Sign in</h1>
+    <p class="muted">Use the bot API credentials from the gitignored private config. Access is limited to this dashboard session.</p>
+    {% if error %}
+    <p class="flash flash-error" role="alert">{{ error }}</p>
+    {% endif %}
+    <form method="post" action="/login" class="stack-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit" class="btn btn-primary">Sign in</button>
+    </form>
+    <p class="fine-print">Served on loopback only; remote access is through Tailscale Serve (HTTPS), never Funnel.</p>
+  </section>
+</main>
+{% endblock %}

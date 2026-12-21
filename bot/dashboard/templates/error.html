@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Error {{ status_code }} · data-agent dashboard{% endblock %}
+{% block body %}
+<main class="login-shell">
+  <section class="card login-card" aria-labelledby="error-title">
+    <p class="eyebrow">data-agent · companion dashboard</p>
+    <h1 id="error-title">Request failed ({{ status_code }})</h1>
+    <p class="flash flash-error" role="alert">{{ message }}</p>
+    <p><a class="btn" href="/">Back to overview</a></p>
+  </section>
+</main>
+{% endblock %}
