@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Daily local backup for data_agent: SQLite online .backup + integrity check,
+# private config copy, v0.2 news archive snapshot, 30-day retention.
+# Installed to /home/hermes/bin/data-agent-backup (mode 755); run by
+# data-agent-backup.timer as user hermes. Never cp a live WAL database - the
+# DB runs in WAL mode and .backup is the only safe online copy.
+set -euo pipefail
+
+APP_DIR=${APP_DIR:-/home/hermes/work/data_agent}
+BACKUP_DIR=${BACKUP_DIR:-/home/hermes/backups/data-agent}
+DB="$APP_DIR/bot/tradesv3.dryrun.sqlite"
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+
+umask 077
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+
+WORK=$(mktemp -d "$BACKUP_DIR/.tmp-$STAMP.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT
+
+if [ -f "$DB" ]; then
+  TMP_DB="$WORK/tradesv3.dryrun.sqlite"
+  sqlite3 "$DB" ".backup '$TMP_DB'"
+  sqlite3 "$TMP_DB" "PRAGMA integrity_check;" | grep -qx ok
+  mv "$TMP_DB" "$BACKUP_DIR/tradesv3.dryrun-$STAMP.sqlite"
+fi
+
+if [ -f "$APP_DIR/bot/config-private.json" ]; then
+  TMP_CONFIG="$WORK/config-private.json"
+  install -m 600 "$APP_DIR/bot/config-private.json" "$TMP_CONFIG"
+  mv "$TMP_CONFIG" "$BACKUP_DIR/config-private-$STAMP.json"
+fi
+
+if [ -d "$APP_DIR/bot/user_data/news" ]; then
+  TMP_NEWS="$WORK/news.tar.gz"
+  tar -C "$APP_DIR/bot/user_data" -czf "$TMP_NEWS" news
+  mv "$TMP_NEWS" "$BACKUP_DIR/news-$STAMP.tar.gz"
+fi
+
+find "$BACKUP_DIR" -type f -mtime +30 -delete
+
+echo "data-agent backup ok $STAMP"

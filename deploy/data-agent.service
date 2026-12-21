@@ -1,0 +1,32 @@
+[Unit]
+Description=data_agent freqtrade dry-run bot (v0.1)
+Documentation=file:///home/hermes/work/data_agent/docs/playbook.md
+After=network-online.target time-sync.target
+Wants=network-online.target
+StartLimitIntervalSec=3600
+StartLimitBurst=10
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=hermes
+Group=hermes
+WorkingDirectory=/home/hermes/work/data_agent
+Environment=PYTHONUNBUFFERED=1
+# v0.2 only, post-gate: EnvironmentFile=-/home/hermes/.config/data-agent/env
+# Safety defaults: the bot boots STOPPED (initial_state is deliberately absent
+# from bot/config.json). systemd supervises/restarts the process, but re-arming
+# is a human action: POST /api/v1/start over Tailscale plus a docs/interventions.md
+# row. Do NOT add initial_state=running or an ExecStartPost auto-rearm.
+ExecStart=/home/hermes/work/data_agent/.venv/bin/freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log --sd-notify
+Restart=always
+RestartSec=15
+WatchdogSec=120
+TimeoutStartSec=180
+TimeoutStopSec=45
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -2,7 +2,7 @@
 
 Spec: `.scratch/agent-v01-spec/spec.md` · Decisions: `.scratch/agent-v01-spec/map.md` · Strategy: `bot/user_data/strategies/EmaCrossBaseline.py`
 
-All commands run from the **repo root**. Dependencies are managed by **uv** (`pyproject.toml` + `uv.lock`): run `uv sync` once to build `.venv`, and run every Python command as `uv run <command>` inside the project.
+All commands run from the **repo root**. Dependencies are managed by **uv** (`pyproject.toml` + `uv.lock`): run `uv sync` once to build `.venv`, and run every Python command as `uv run <command>` inside the project. Production runs unattended on the cloud host under systemd with tailnet-only access (§9); the remaining commands in §§0–8 remain valid for development, backtests and gate review.
 
 ## 0. One-time setup
 
@@ -15,36 +15,39 @@ All commands run from the **repo root**. Dependencies are managed by **uv** (`py
 
 ## 1. Daily operation
 
-**Start** (from repo root):
+**Start / stop** (on the cloud host; units installed in §9.2):
 
-```
-uv run freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log
-```
-
-**Re-arm** (the bot boots `STOPPED` by design — human-in-the-loop; use `curl.exe`, not PowerShell's `curl` alias):
-
-```
-curl.exe -s -X POST http://127.0.0.1:8080/api/v1/start -u "username:password"
+```bash
+sudo systemctl start data-agent
+sudo systemctl stop data-agent
 ```
 
-**Dashboard**: open `http://127.0.0.1:8080` (freqUI).
+**Re-arm** (the bot boots `STOPPED` by design — human-in-the-loop; from a tailnet device using `$BASE` and credentials from §9.4):
 
-**Daily check (dev mode)** — a 5-second look: freqUI state = `running`, no new `ERROR` lines in `bot/bot.log`. The bot runs in dev mode with **no uptime investment** (decided in the integration-readiness grill): if the machine sleeps or the process dies, the loop just stops (kill-switch semantics) and you restart + re-arm manually. The gate clock honestly pauses during downtime — note any such gaps in the weekly review file.
+```bash
+curl -sS -X POST "$BASE/api/v1/start" -u "freqtrade:$FREQTRADE_PASS"
+```
 
-## 2. Control surface (localhost REST)
+**Dashboard**: open the Tailscale Serve URL (§9.3), or `http://127.0.0.1:8080` on the host (freqUI).
 
-| Action | Command (`curl.exe` — PowerShell's `curl` alias has no `-u`) | Effect |
+**Daily check** — a 5-second look: freqUI state = `running`, `systemctl is-active data-agent`, no new `ERROR` lines in `bot/bot.log`. The bot runs unattended on the cloud host under systemd (`Restart=always`, `RestartSec=15`); a crash or reboot brings it back `STOPPED`, so re-arm manually and log the action. The gate clock pauses while the bot is stopped or un-rearmed — note any such gaps in the weekly review file. Local development only: `uv run freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log` from the repo root behaves the same way (boots `STOPPED`).
+
+## 2. Control surface (REST API)
+
+All endpoints live on the REST API (bound to loopback `http://127.0.0.1:8080` on the host; use the tailnet `$BASE` and `-u` auth from §9.4 from another device).
+
+| Action | Endpoint | Effect |
 |---|---|---|
-| Pause entries (exits keep managed) | `POST /pause` | blocks new entries; resets on restart |
-| Full stop | `POST /stop` | halts loop; with `cancel_open_orders_on_exit` cancels unfilled orders |
-| Force-exit a trade | `POST /forceexit` | exits open trade immediately |
-| List/add/delete locks | `GET/POST/DELETE /locks` | manual entry-ban; persists in the DB |
+| Pause entries (exits keep managed) | `POST /api/v1/pause` | blocks new entries; resets on restart |
+| Full stop | `POST /api/v1/stop` | halts loop; with `cancel_open_orders_on_exit` cancels unfilled orders |
+| Force-exit a trade | `POST /api/v1/forceexit` | exits open trade immediately |
+| List/add/delete locks | `GET/POST/DELETE /api/v1/locks` | manual entry-ban; persists in the DB |
 
-Aliases: `/stopentry` ≡ `/stopbuy` ≡ `/pause`. There is **no** `/stopexit`.
+Aliases: `/api/v1/stopentry` ≡ `/api/v1/stopbuy` ≡ `/api/v1/pause`. There is **no** `/api/v1/stopexit`.
 
-**External kill switch** = stop the process (`Ctrl+C`; SIGTERM takes the same shutdown path). Open positions are never force-exited on shutdown; they survive in the DB and are picked up after the next start + re-arm.
+**External kill switch** = stop the process (`sudo systemctl stop data-agent`, or `Ctrl+C` in a local dev run; SIGTERM takes the same shutdown path). Open positions are never force-exited on shutdown; they survive in the DB and are picked up after the next start + re-arm.
 
-**Graceful unwind** (freqtrade docs pattern): `/pause` → let open trade close by signal/stoploss or `/forceexit` → `/stop`.
+**Graceful unwind** (freqtrade docs pattern): `/api/v1/pause` → let open trade close by signal/stoploss or `/api/v1/forceexit` → `/api/v1/stop`.
 
 ## 3. Interventions policy
 
@@ -70,7 +73,7 @@ SQL against the dry-run DB (open in any SQLite tool; inspect table names with `S
 
 Dry-run ends (and v0.2 model work unlocks) only when **all** hold:
 
-1. ≥2 weeks in dry-run (dev mode: downtime gaps noted per week; a strict-continuous requirement, if ever disputed, applies only to a post-realism-upgrade run),
+1. ≥2 weeks in dry-run (downtime gaps — stopped or un-rearmed — noted per week; a strict-continuous requirement, if ever disputed, applies only to a post-realism-upgrade run),
 2. ≥30 closed trades,
 3. incident review clean: no unexplained restarts/crashes in the final week.
 
@@ -86,19 +89,152 @@ Record the gate verdict in `docs/interventions.md` with the numbers.
 
 ## 7. First-run smoke checklist
 
-- [ ] `install-ui` done, freqUI reachable on `127.0.0.1:8080` after start
+- [ ] `install-ui` done, freqUI reachable at the Tailscale Serve URL (§9.3) or on `127.0.0.1:8080` at the host after start
 - [ ] `download-data` populated `bot/user_data/data/bybit/` with feather files
 - [ ] `recursive-analysis` variance ≈ 0%
 - [ ] `trade` starts without configuration errors
 - [ ] `/ping` answers; `/start` re-arms; a golden-cross entry (or lock) eventually appears in freqUI
-- [ ] `Ctrl+C` kills cleanly; restart boots STOPPED; re-arm works
+- [ ] `sudo systemctl stop data-agent` (or `Ctrl+C` locally) kills cleanly; restart boots STOPPED; re-arm works
 
 ## 8. v0.2 cutover (post-gate — `bot/config-v02.json`)
 
 1. Record the v0.1 gate verdict in `docs/reviews/` and `docs/interventions.md`.
-2. Stop the v0.1 process; the dry-run DB stays as the historical record.
-3. Set `ALPHAVANTAGE_API_KEY` in the environment (news features need the archive; CryptoPanic `auth_token` optional later).
-4. Start v0.2: `uv run freqtrade trade --config bot/config-v02.json --config bot/config-private.json --logfile bot/bot-v02.log`, re-arm via REST as usual.
+2. Stop the v0.1 process (`sudo systemctl stop data-agent` on the cloud host); the dry-run DB stays as the historical record.
+3. Set `ALPHAVANTAGE_API_KEY` in the environment (news features need the archive; CryptoPanic `auth_token` optional later). On the cloud host, uncomment the `EnvironmentFile=-/home/hermes/.config/data-agent/env` line in `deploy/data-agent.service` and store the key there (mode 600).
+4. Start v0.2: `uv run freqtrade trade --config bot/config-v02.json --config bot/config-private.json --logfile bot/bot-v02.log`, re-arm via REST as usual. On the cloud host, update `deploy/data-agent.service` to the v0.2 config/logfile, reinstall the units (§9.2) and restart the service instead of running the command locally.
 5. News self-archive grows under `bot/user_data/news/av/`; features only exist from archive start — expect the classifier to train without news signal depth for the first ~3 weeks (train_period_days 30 vs archive age); that gap is a known limitation, noted in the weekly reviews.
 6. The **same gate criteria re-apply to the v0.2 dry-run** (≥2 weeks, ≥30 trades, clean incident review) before any realism upgrade.
 7. Backtest validation command: `uv run freqtrade backtesting --config bot/config-v02.json --freqaimodel LightGBMClassifier --timerange <range> --enable-protections`.
+
+## 9. Server deployment and Tailscale
+
+The bot runs unattended on the cloud host `hermes-ubuntu-4gb-nbg1-1` (Ubuntu 26.04, user `hermes`) from the checkout **`/home/hermes/work/data_agent`**, supervised by the systemd unit `data-agent.service`. The reviewed artifacts live in `deploy/`; the commands below install and operate them. All paths in `bot/config.json` are repo-root relative, so every bot command runs from `/home/hermes/work/data_agent`.
+
+### 9.1 One-time host setup (as `hermes`)
+
+```bash
+sudo apt-get update
+sudo apt-get install -y sqlite3 curl python3 git
+curl -LsSf https://astral.sh/uv/install.sh | sh   # official uv installer -> ~/.local/bin/uv
+export PATH="$HOME/.local/bin:$PATH"
+APP_DIR=/home/hermes/work/data_agent
+# Fresh host only, if the checkout does not exist yet:
+# sudo install -d -o hermes -g hermes /home/hermes/work
+# git clone git@github.com:wolpatr/data_agent.git "$APP_DIR"
+git -C "$APP_DIR" pull --ff-only
+( cd "$APP_DIR" && uv sync --locked )            # exact versions from uv.lock; no --upgrade during the gate
+( cd "$APP_DIR" && uv run freqtrade install-ui )  # freqUI lives in .venv: re-run after every venv rebuild
+( cd "$APP_DIR" && uv run pytest bot/tests -q )
+( cd "$APP_DIR" && uv run ruff check bot )
+```
+
+Generate the private overlay once (random credentials, loopback only; **never commit secrets** — `bot/config-private.json` is gitignored and must stay mode 600):
+
+```bash
+python3 - <<'PY'
+import json, secrets
+from pathlib import Path
+p = Path("/home/hermes/work/data_agent/bot/config-private.json")
+cfg = {
+    "api_server": {
+        "enabled": True,
+        "listen_ip_address": "127.0.0.1",
+        "listen_port": 8080,
+        "CORS_origins": [],
+        "jwt_secret_key": secrets.token_hex(32),
+        "username": "freqtrade",
+        "password": secrets.token_urlsafe(32),
+    }
+}
+p.write_text(json.dumps(cfg, indent=4) + "\n", encoding="utf-8")
+p.chmod(0o600)
+PY
+git -C "$APP_DIR" check-ignore -v bot/config-private.json
+```
+
+Store the password in the captain's password manager (not in chat or git). Keep `listen_ip_address` **`127.0.0.1`**: the API and freqUI bind to loopback only, never `0.0.0.0`, never a published Docker port, and never the Caddy reverse proxy.
+
+**Manual re-arm policy:** the bot boots `STOPPED` by design (`initial_state` is deliberately absent from `bot/config.json`). systemd supervises and restarts the process (`Restart=always`, `RestartSec=15`, `Type=notify` with `WatchdogSec=120`), but a restart, crash, or reboot brings it back `STOPPED`; trading resumes only when a human calls `POST /api/v1/start` over Tailscale and adds the row to `docs/interventions.md`. Do not add `initial_state: running` or an auto-rearm `ExecStartPost`.
+
+### 9.2 Install the systemd units, backup and health check
+
+```bash
+APP_DIR=/home/hermes/work/data_agent
+sudo install -m 644 "$APP_DIR"/deploy/data-agent.service /etc/systemd/system/
+sudo install -m 644 "$APP_DIR"/deploy/data-agent-backup.service "$APP_DIR"/deploy/data-agent-backup.timer /etc/systemd/system/
+sudo install -m 644 "$APP_DIR"/deploy/data-agent-healthcheck.service "$APP_DIR"/deploy/data-agent-healthcheck.timer /etc/systemd/system/
+sudo install -d -m 755 /home/hermes/bin
+sudo install -m 755 "$APP_DIR"/deploy/data-agent-backup /home/hermes/bin/
+sudo install -m 755 "$APP_DIR"/deploy/data-agent-healthcheck /home/hermes/bin/
+sudo systemd-analyze verify /etc/systemd/system/data-agent.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now data-agent.service data-agent-backup.timer data-agent-healthcheck.timer
+systemctl status data-agent.service --no-pager
+journalctl -u data-agent.service -n 50 --no-pager
+curl -fsS http://127.0.0.1:8080/api/v1/ping
+```
+
+The unit runs `.venv/bin/freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log --sd-notify` directly (not via `uv run`); if the checkout moves, update the paths in `deploy/` and recreate `.venv`. The health check is optional and only probes loopback (`/api/v1/ping` then authenticated `/api/v1/show_config` every 5 minutes); it logs state/runmode and never re-arms.
+
+### 9.3 Tailscale (tailnet-only access)
+
+```bash
+curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/resolute.noarmor.gpg | sudo tee /usr/share/keyrings/tailscale-archive-keyring.gpg >/dev/null
+curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/resolute.tailscale-keyring.list | sudo tee /etc/apt/sources.list.d/tailscale.list
+sudo apt-get update
+sudo apt-get install -y tailscale
+sudo systemctl enable --now tailscaled
+sudo tailscale up
+```
+
+**Auth note:** `sudo tailscale up` prints a login URL; the captain approves the device in their Tailscale account and enables HTTPS certificates + MagicDNS for the tailnet (needed for the `*.ts.net` Serve URL). Automated alternative: a tailnet auth key in a mode-600 file, `sudo tailscale up --auth-key="$(cat /home/hermes/.config/tailscale-authkey)"`, then delete the file — never paste keys into shell history. Verify with `tailscale status` and `tailscale ip -4`.
+
+Allow tailnet traffic through UFW (existing rules keep only 22/tcp public; do **not** open 8080, 8081 or 8443 on `eth0`):
+
+```bash
+sudo ufw allow in on tailscale0
+sudo ufw status verbose
+```
+
+Expose the loopback API to the tailnet only — HTTPS on **8443**, because the existing Caddy container already owns `0.0.0.0:443` (so Tailscale's default 443 Serve bind conflicts):
+
+```bash
+sudo tailscale serve --bg --https=8443 http://127.0.0.1:8080
+sudo tailscale serve status
+curl -fsS https://hermes-ubuntu-4gb-nbg1-1.<tailnet>.ts.net:8443/api/v1/ping
+```
+
+Open `https://hermes-ubuntu-4gb-nbg1-1.<tailnet>.ts.net:8443` for freqUI (API under `/api/v1/...`). **Never run `tailscale funnel`** — Serve is tailnet-only; Funnel would publish the bot UI/API to the public internet. Leave Caddy's Caddyfile and Docker port publishing untouched.
+
+### 9.4 Remote status, control and re-arm (from a tailnet device)
+
+```bash
+BASE=https://hermes-ubuntu-4gb-nbg1-1.<tailnet>.ts.net:8443
+# status: state (stopped/running) + runmode
+curl -sS "$BASE/api/v1/show_config" -u "freqtrade:$FREQTRADE_PASS"
+# re-arm after start/restart (then log a row in docs/interventions.md)
+curl -sS -X POST "$BASE/api/v1/start" -u "freqtrade:$FREQTRADE_PASS"
+# pause entries (exits keep managed) / full stop / force-exit / locks
+curl -sS -X POST "$BASE/api/v1/pause" -u "freqtrade:$FREQTRADE_PASS"
+curl -sS -X POST "$BASE/api/v1/stop" -u "freqtrade:$FREQTRADE_PASS"
+curl -sS -X POST "$BASE/api/v1/forceexit" -H 'Content-Type: application/json' -d '{"tradeid":"1"}' -u "freqtrade:$FREQTRADE_PASS"
+curl -sS "$BASE/api/v1/locks" -u "freqtrade:$FREQTRADE_PASS"
+```
+
+Keep the password out of shell history (`~/.netrc` mode 600 or an env var). Every manual action gets a `docs/interventions.md` row and follows §2–§3. If `show_config` is unreachable, inspect via SSH: `systemctl status data-agent`, `journalctl -u data-agent -n 50`.
+
+### 9.5 Local backup and restore
+
+`data-agent-backup.timer` runs `/home/hermes/bin/data-agent-backup` daily at 03:30 UTC into `/home/hermes/backups/data-agent` (mode 700): SQLite online `.backup` of `bot/tradesv3.dryrun.sqlite` plus `PRAGMA integrity_check` (the DB is WAL mode — never `cp` it while running), a mode-600 copy of `bot/config-private.json`, the v0.2 `bot/user_data/news/` archive if present, and 30-day retention. Backups are local to the same disk; an offsite copy is a separate captain decision.
+
+```bash
+sudo systemctl start data-agent-backup.service   # manual test run
+journalctl -u data-agent-backup.service -n 20 --no-pager
+ls -l /home/hermes/backups/data-agent
+```
+
+**Restore:** `sudo systemctl stop data-agent` → move the current DB aside (keep it) and remove stale `-wal`/`-shm` → copy the chosen `tradesv3.dryrun-<stamp>.sqlite` to `bot/tradesv3.dryrun.sqlite` → `sqlite3 bot/tradesv3.dryrun.sqlite "PRAGMA integrity_check;"` (must print `ok`) → `sudo systemctl start data-agent` → re-arm via `POST /api/v1/start` and log the intervention.
+
+### 9.6 Later: dashboard companion
+
+The planned dashboard companion will listen on port **8081** and get its own Tailscale Serve HTTPS port (443 remains owned by Caddy) in a later PR. Until then, do not publish 8081, add it to the Caddyfile, or expose it publicly.

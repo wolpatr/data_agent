@@ -1,0 +1,7 @@
+[Unit]
+Description=data_agent loopback health check
+
+[Service]
+Type=oneshot
+User=hermes
+ExecStart=/home/hermes/bin/data-agent-healthcheck

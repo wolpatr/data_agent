@@ -73,7 +73,7 @@ Same public shape as v0.1 config plus: `"pair_whitelist": ["BTC/USDT","ETH/USDT"
 
 ## 9. Cutover + gates
 
-- **v0.1 gate verdict first** (playbook §5: ≥2 weeks, ≥30 trades, clean incident review) → then: stop v0.1 process → `uv run freqtrade trade -c bot/config-v02.json -c bot/config-private.json --logfile bot/bot-v02.log` → re-arm via REST → **the same gate criteria re-applied to the v0.2 dry-run** before any realism upgrade. v0.1 DB remains as historical record.
+- **v0.1 gate verdict first** (playbook §5: ≥2 weeks, ≥30 trades, clean incident review) → then follow `docs/playbook.md` §8: stop v0.1 on the cloud host, switch `deploy/data-agent.service` to the v0.2 config/logfile and reinstall/restart the units → re-arm via REST → **the same gate criteria re-applied to the v0.2 dry-run** before any realism upgrade. v0.1 DB remains as historical record.
 - Backtest validation pre-cutover: `uv run freqtrade backtesting -c bot/config-v02.json --freqaimodel LightGBMClassifier --timerange <range>` with `--enable-protections` for rail evidence.
 
 ## 10. TDD plan — pre-agreed seams

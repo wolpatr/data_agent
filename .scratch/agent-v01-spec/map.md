@@ -22,7 +22,7 @@ A **build-ready v0.1 spec** for the autonomous crypto trading agent: BTC/USDT sp
 
 - **Destination: build-ready v0.1 spec** (wayfinder charting, 2026-11-09): decisions-in-map, no code by wayfinder sessions; infra-first ordering per the user.
 - **Cadence: hourly candles** (2026-11-09): one full cycle per hour; 24/7. Anchored on the walk-forward research using hourly data.
-- **Runtime: local-first** (2026-11-09): long-running local process for v0.1 dev loop; the user's existing VPS is the later unattended target, not a v0.1 gate.
+- **Runtime: local-first** (2026-11-09): long-running local process for v0.1 dev loop; the user's existing VPS is the later unattended target, not a v0.1 gate. **Superseded 2026-12-20**: v0.1 now runs unattended on the cloud host under systemd with tailnet-only Tailscale access; see `docs/playbook.md` §9.
 - **Pair: BTC/USDT single in v0.1** (2026-11-09): multi-pair is designed-for but a v0.2 feature; attribution stays clean.
 - **Language: Python for v0.1** (2026-11-09, user-confirmed flip): replaces the session-1 TypeScript constraint after the user disclosed Python-stronger familiarity. Low-friction audit: CCXT equal in both, model/research phase Python-native, freqtrade readable end-to-end. Typed decisions via pydantic; TS remains a side learning track (teach keeps it alive separately).
 - **Infra before model** (2026-11-09, user): get the end-to-end loop, execution, and rails working with a simple research-cited trigger first; model sophistication comes after the loop proves itself.
@@ -52,7 +52,7 @@ _(none — map complete, 2026-11-09. Build proceeds per `spec.md`.)_
 - Retraining / walk-forward protocol adapted to freqtrade's FreqAI (or honest manual walk-forward with its backtester).
 - Cost-aware execution filter (arXiv 2606.00060) — folds into the trigger (1) and the FreqAI/walk-forward discipline once those resolve.
 - Trailing-stop / exit-tuning family — deferred from the risk-rails decision (v0.2 model phase); builds on the base stoploss with strict validation (`offset > positive`), needs its own research + backtesting.
-- VPS/unattended operations: supervisor, restart-on-crash, alerting (freqtrade is designed headless; containerization choice pending).
+- Alerting and offsite backup for the cloud-hosted v0.1 run (supervisor, restart-on-crash, daily local backup, health check and Tailscale access are specified in `docs/playbook.md` §9).
 
 ## Out of scope
 

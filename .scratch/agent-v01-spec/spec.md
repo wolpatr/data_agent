@@ -77,8 +77,8 @@ freqtrade strategy class (interface v3), per the trigger decision (map) + `resea
 ## 5. Evaluate & reporting
 
 - Baseline record: dry-run SQLite DB (`bot/tradesv3.dryrun.sqlite`) + trade export (`freqtrade show-trades`).
-- Human channel: **freqUI** served by the already-enabled localhost REST API (`freqtrade install-ui` once, then open `http://127.0.0.1:8080`).
-- REST surface (localhost only): `GET /ping`, `POST /start` (re-arm), `POST /pause` (≡ `/stopentry` — blocks entries, keeps managing exits), `POST /stop` (full halt), `POST /forceexit`, `GET/POST/DELETE /locks`. No `/stopexit` exists.
+- Human channel: **freqUI** served by the already-enabled loopback REST API (`freqtrade install-ui` once, then open `http://127.0.0.1:8080` on the host or the Tailscale Serve URL; playbook §9.3).
+- REST surface (loopback; tailnet via Tailscale Serve): `GET /api/v1/ping`, `POST /api/v1/start` (re-arm), `POST /api/v1/pause` (≡ `/api/v1/stopentry` — blocks entries, keeps managing exits), `POST /api/v1/stop` (full halt), `POST /api/v1/forceexit`, `GET/POST/DELETE /api/v1/locks`. No `/api/v1/stopexit` exists.
 - Telegram: out of scope for v0.1 (fog — revisit with VPS ops).
 
 ## 6. Data pipeline
@@ -90,10 +90,10 @@ freqtrade strategy class (interface v3), per the trigger decision (map) + `resea
 
 Lives in `docs/playbook.md` (full runbook). Anchors:
 
-- **Start**: `freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log`, then re-arm: `POST /start`.
-- **Kill switch**: process stop (`Ctrl+C`/SIGTERM) with `cancel_open_orders_on_exit: true`; open positions never force-exit; restart boots `STOPPED`; re-arm via `/start`.
-- **Graceful unwind** (docs pattern): `/pause` → manage/force-exit → `/stop`.
-- **Gate to v0.2**: ≥2 weeks continuous dry-run AND ≥30 closed trades AND incident review (no unexplained restarts in the final week). Realism upgrade (dry-run → Bybit demo-wallet `demo_trading: true` with demo-scoped keys, fresh DB note) only **after** the gate, as one explicit step. Real-money switch is a separate future effort with its own verified procedure (map: playbook decision).
+- **Start**: on the cloud host `sudo systemctl start data-agent` (local dev: `freqtrade trade --config bot/config.json --config bot/config-private.json --logfile bot/bot.log`), then re-arm: `POST /api/v1/start`.
+- **Kill switch**: process stop (`sudo systemctl stop data-agent` on the cloud host, or `Ctrl+C`/SIGTERM locally) with `cancel_open_orders_on_exit: true`; open positions never force-exit; restart boots `STOPPED`; re-arm via `/api/v1/start`.
+- **Graceful unwind** (docs pattern): `/api/v1/pause` → manage/force-exit → `/api/v1/stop`.
+- **Gate to v0.2**: ≥2 weeks in dry-run (downtime gaps noted per week; playbook §5) AND ≥30 closed trades AND incident review (no unexplained restarts in the final week). Realism upgrade (dry-run → Bybit demo-wallet `demo_trading: true` with demo-scoped keys, fresh DB note) only **after** the gate, as one explicit step. Real-money switch is a separate future effort with its own verified procedure (map: playbook decision).
 - **Interventions log**: `docs/interventions.md` — one append per manual action (date, action, command, reason, bot state).
 - **Weekly review**: documented SQL/`freqtrade show-trades` queries (closed trades, stoploss-family exits, pair locks, errors).
 
@@ -116,7 +116,7 @@ Tests (red → green, in order):
 
 1. Full pytest suite green (T1–T8).
 2. `freqtrade list-strategies` resolves `EmaCrossBaseline` from `bot/config.json`.
-3. `freqtrade validate-config`(schema) passes for the public config and the merged overlay.
+3. Schema validation passes for the public config and the merged overlay — verified via the pytest suite (`validate_config_schema`, T7/T8) and `freqtrade show-config` (freqtrade 2026.10 has no `validate-config` subcommand).
 4. Code review (skill) passes; work committed to `master`.
 5. First-run smoke (playbook checklist) is a manual step for the user: `install-ui`, `recursive-analysis`, `download-data`, then start + re-arm.
 
